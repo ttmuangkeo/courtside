@@ -1,0 +1,182 @@
+mod support;
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Utc};
+use courtside_domain::{GameId, PlayerId, ScoringSettings, TeamId};
+use courtside_projection::baseline::baseline;
+use courtside_projection::minutes::expected_minutes;
+use courtside_projection::params::ModelParams;
+use courtside_projection::stats::ewma_weights;
+use support::League;
+
+fn t(s: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+}
+
+fn as_of() -> DateTime<Utc> {
+    t("2026-01-01T00:00:00Z")
+}
+
+/// `n` consecutive games between `a` (home) and `b`, one per day in January 2025.
+fn games(lg: &mut League, a: TeamId, b: TeamId, n: usize) -> Vec<GameId> {
+    (0..n)
+        .map(|i| lg.game(a, b, &format!("2025-01-{:02}T00:00:00Z", i + 1)))
+        .collect()
+}
+
+fn outs(ids: &[PlayerId]) -> HashSet<PlayerId> {
+    ids.iter().copied().collect()
+}
+
+#[test]
+fn baseline_ratio_of_sums() {
+    // Proves rate is a ratio of weighted sums (not a mean of per-game rates).
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let p = lg.player("P", "PG", a);
+    let gs = games(&mut lg, a, b, 2);
+    lg.line(gs[0], p, 30, 30);
+    lg.line(gs[1], p, 10, 20);
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams {
+        min_games: 2,
+        ..ModelParams::default()
+    };
+
+    let bl = baseline(&h, p, as_of(), &params).expect("baseline");
+    let w = ewma_weights(2, params.half_life_games);
+    // index 0 = most recent game (10 min, 20 fp)
+    let rate = (w[0] * 20.0 + w[1] * 30.0) / (w[0] * 10.0 + w[1] * 30.0);
+    let minutes = (w[0] * 10.0 + w[1] * 30.0) / (w[0] + w[1]);
+    assert!((bl.rate - rate).abs() < 1e-9);
+    assert!((bl.minutes - minutes).abs() < 1e-9);
+    assert_eq!(bl.games, 2);
+}
+
+#[test]
+fn baseline_needs_min_games() {
+    // Proves fewer than min_games played games yields no baseline.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let p = lg.player("P", "PG", a);
+    let gs = games(&mut lg, a, b, 2);
+    lg.line(gs[0], p, 30, 30);
+    lg.line(gs[1], p, 30, 30);
+    let h = lg.build(&ScoringSettings::espn_standard());
+
+    assert!(baseline(&h, p, as_of(), &ModelParams::default()).is_none());
+}
+
+#[test]
+fn baseline_ignores_dnp() {
+    // Proves DNP games neither count toward min_games nor dilute the baseline.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let p = lg.player("P", "PG", a);
+    let gs = games(&mut lg, a, b, 5);
+    lg.line(gs[0], p, 20, 20);
+    lg.dnp(gs[1], p);
+    lg.line(gs[2], p, 20, 20);
+    lg.dnp(gs[3], p);
+    lg.line(gs[4], p, 20, 20);
+    let h = lg.build(&ScoringSettings::espn_standard());
+
+    let bl = baseline(&h, p, as_of(), &ModelParams::default()).expect("baseline");
+    assert_eq!(bl.games, 3);
+    assert!((bl.rate - 1.0).abs() < 1e-9);
+    assert!((bl.minutes - 20.0).abs() < 1e-9);
+}
+
+#[test]
+fn out_starter_minutes_go_mostly_to_same_group() {
+    // Proves same-position-group players receive freed minutes at the affinity ratio (2:1).
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let out = lg.player("OutG", "PG", a);
+    let g = lg.player("G", "SG", a);
+    let f = lg.player("F", "PF", a);
+    for gm in games(&mut lg, a, b, 5) {
+        lg.line(gm, out, 30, 30);
+        lg.line(gm, g, 15, 15);
+        lg.line(gm, f, 15, 15);
+    }
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[out]), &params);
+    let gain_g = plan.expected[&g] - 15.0;
+    let gain_f = plan.expected[&f] - 15.0;
+    assert!((gain_g - 20.0).abs() < 1e-9, "gain_g = {gain_g}");
+    assert!((gain_f - 10.0).abs() < 1e-9, "gain_f = {gain_f}");
+    assert!((gain_g / gain_f - 2.0).abs() < 1e-9);
+    assert!((plan.redistributed - 30.0).abs() < 1e-9);
+    assert_eq!(plan.sources.len(), 1);
+    assert_eq!(plan.sources[0].0, out);
+    assert!((plan.sources[0].1 - 30.0).abs() < 1e-9);
+    assert!(!plan.expected.contains_key(&out));
+}
+
+#[test]
+fn long_term_out_frees_nothing() {
+    // Proves a player who missed the team's last 5 games frees no minutes.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let out = lg.player("Out", "PG", a);
+    let other = lg.player("Other", "SG", a);
+    let gs = games(&mut lg, a, b, 10);
+    for (i, &gm) in gs.iter().enumerate() {
+        if i < 5 {
+            lg.line(gm, out, 30, 30);
+        } else {
+            lg.dnp(gm, out);
+        }
+        lg.line(gm, other, 20, 20);
+    }
+    let h = lg.build(&ScoringSettings::espn_standard());
+
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[out]), &ModelParams::default());
+    assert_eq!(plan.redistributed, 0.0);
+    assert!(plan.sources.is_empty());
+    let base = baseline(&h, other, as_of(), &ModelParams::default()).unwrap();
+    assert_eq!(plan.expected[&other], base.minutes);
+}
+
+#[test]
+fn cap_and_conserve() {
+    // Proves water-filling caps at max_minutes, spreads the remainder, and conserves minutes.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let out = lg.player("Out", "PG", a);
+    let big = lg.player("Big", "SG", a);
+    let s1 = lg.player("S1", "SG", a);
+    let s2 = lg.player("S2", "SG", a);
+    for gm in games(&mut lg, a, b, 5) {
+        lg.line(gm, out, 30, 30);
+        lg.line(gm, big, 38, 38);
+        lg.line(gm, s1, 10, 10);
+        lg.line(gm, s2, 10, 10);
+    }
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[out]), &params);
+    assert_eq!(plan.expected[&big], 40.0);
+    assert!(plan.expected.values().all(|&m| m <= 40.0));
+
+    let total: f64 = [big, s1, s2]
+        .iter()
+        .map(|&p| plan.expected[&p] - baseline(&h, p, as_of(), &params).unwrap().minutes)
+        .sum();
+    assert!((total - 30.0).abs() < 1e-9, "total shares = {total}");
+    assert!((plan.redistributed - 30.0).abs() < 1e-9);
+    // The 28 minutes left after capping Big are split evenly between the two equal reserves.
+    assert!((plan.expected[&s1] - 24.0).abs() < 1e-9);
+    assert!((plan.expected[&s2] - 24.0).abs() < 1e-9);
+}

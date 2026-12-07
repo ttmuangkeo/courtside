@@ -1,10 +1,11 @@
-//! Expected minutes with redistribution for absent players (stub; implemented in Task 3).
+//! Expected minutes with redistribution for absent players.
 
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use courtside_domain::{PlayerId, TeamId};
 
+use crate::baseline::{Baseline, baseline};
 use crate::history::History;
 use crate::params::ModelParams;
 
@@ -15,7 +16,23 @@ pub struct MinutesPlan {
     pub sources: Vec<(PlayerId, f64)>,
 }
 
-#[allow(unused_variables)]
+/// Expected minutes for every available rotation player of `team`, after handing the minutes of
+/// absent (`outs`) rotation players to the others.
+///
+/// # Water-filling
+/// Each OUT player with freed minutes `M > 0` is handled separately, in `PlayerId` order. The
+/// available players get weights `w_i = baseline_minutes_i * affinity` (affinity is
+/// `same_group_affinity` when `i` shares a position group with the OUT player, else 1). Each round
+/// splits the remaining `M` proportionally to `w` among uncapped players. If nobody would exceed
+/// `max_minutes`, all of `M` is handed out and the source is done. Otherwise every player who
+/// would overshoot is filled exactly to the cap, `M` shrinks by what they took, they are marked
+/// capped, and the next round redistributes the rest among the remaining players.
+///
+/// Termination: each round either exhausts `M` or caps at least one more player, so a source takes
+/// at most `n` rounds (`O(n^2)` per source). Rounds also stop when no uncapped player remains or
+/// the weights sum to zero; the leftover is then not handed out, so `redistributed` can be less
+/// than the sum of freed minutes. Players already at or above `max_minutes` are capped from the
+/// start and keep their baseline.
 pub fn expected_minutes(
     h: &History,
     team: TeamId,
@@ -23,6 +40,109 @@ pub fn expected_minutes(
     outs: &HashSet<PlayerId>,
     params: &ModelParams,
 ) -> MinutesPlan {
-    // Stub: implemented in Task 3.
-    MinutesPlan::default()
+    const EPS: f64 = 1e-12;
+
+    let rotation = h.rotation(team, as_of, params.rotation_window);
+    // Both lists are in PlayerId order (rotation is sorted), so every sum below is deterministic.
+    let avail: Vec<(PlayerId, Baseline)> = rotation
+        .iter()
+        .filter(|p| !outs.contains(p))
+        .filter_map(|&p| baseline(h, p, as_of, params).map(|b| (p, b)))
+        .collect();
+
+    let recent = h.team_games(team, as_of);
+    let recent = &recent[recent.len().saturating_sub(params.out_recent_window)..];
+
+    let mut share = vec![0.0_f64; avail.len()];
+    let mut capped: Vec<bool> = avail
+        .iter()
+        .map(|(_, b)| b.minutes >= params.max_minutes)
+        .collect();
+    let mut sources = Vec::new();
+    let mut redistributed = 0.0;
+
+    for &out in rotation.iter().filter(|p| outs.contains(p)) {
+        let freed = if recent.is_empty() {
+            0.0
+        } else {
+            let total: f64 = recent
+                .iter()
+                .map(|&g| {
+                    h.game_lines(g)
+                        .iter()
+                        .find(|pg| pg.player == out && pg.team == team && pg.played)
+                        .map_or(0.0, |pg| pg.minutes)
+                })
+                .sum();
+            total / recent.len() as f64
+        };
+        if freed <= 0.0 {
+            continue;
+        }
+        sources.push((out, freed));
+
+        let out_group = h.group(out);
+        let weight: Vec<f64> = avail
+            .iter()
+            .map(|&(p, b)| {
+                let same = out_group.is_some() && h.group(p) == out_group;
+                b.minutes
+                    * if same {
+                        params.same_group_affinity
+                    } else {
+                        1.0
+                    }
+            })
+            .collect();
+
+        let mut remaining = freed;
+        while remaining > EPS {
+            let total_w: f64 = (0..avail.len())
+                .filter(|&i| !capped[i])
+                .map(|i| weight[i])
+                .sum();
+            if total_w <= 0.0 {
+                break;
+            }
+            let room: Vec<f64> = (0..avail.len())
+                .map(|i| params.max_minutes - avail[i].1.minutes - share[i])
+                .collect();
+            let over: Vec<usize> = (0..avail.len())
+                .filter(|&i| !capped[i] && remaining * weight[i] / total_w >= room[i])
+                .collect();
+            if over.is_empty() {
+                for i in (0..avail.len()).filter(|&i| !capped[i]) {
+                    let s = remaining * weight[i] / total_w;
+                    share[i] += s;
+                    redistributed += s;
+                }
+                break;
+            }
+            for i in over {
+                let s = room[i].max(0.0);
+                share[i] += s;
+                redistributed += s;
+                remaining -= s;
+                capped[i] = true;
+            }
+        }
+    }
+
+    let expected = avail
+        .iter()
+        .enumerate()
+        .map(|(i, &(p, b))| {
+            let m = if capped[i] && b.minutes < params.max_minutes {
+                params.max_minutes
+            } else {
+                b.minutes + share[i]
+            };
+            (p, m)
+        })
+        .collect();
+    MinutesPlan {
+        expected,
+        redistributed,
+        sources,
+    }
 }
