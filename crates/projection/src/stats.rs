@@ -6,7 +6,11 @@ pub fn ewma_weights(n: usize, half_life: f64) -> Vec<f64> {
 }
 
 /// Shrink a raw effect toward 0 by sample size: `raw * n / (n + k)`.
+/// With no samples the result is 0 (also avoids 0/0 when `k == 0`).
 pub fn shrink(raw: f64, n: u32, k: f64) -> f64 {
+    if n == 0 {
+        return 0.0;
+    }
     let n = f64::from(n);
     raw * n / (n + k)
 }

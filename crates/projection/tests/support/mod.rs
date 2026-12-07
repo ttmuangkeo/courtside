@@ -64,26 +64,7 @@ impl League {
 
     /// A line where `pts == fp` and everything else is 0, so ESPN-standard FP equals `fp`.
     pub fn line(&mut self, game: GameId, player: PlayerId, minutes: u16, fp: u16) {
-        let stats = StatLine {
-            minutes,
-            pts: fp,
-            fgm: 0,
-            fga: 0,
-            tpm: 0,
-            tpa: 0,
-            ftm: 0,
-            fta: 0,
-            oreb: 0,
-            dreb: 0,
-            reb: 0,
-            ast: 0,
-            stl: 0,
-            blk: 0,
-            tov: 0,
-            pf: 0,
-            plus_minus: 0,
-        };
-        self.line_stats(game, player, stats);
+        self.line_stats(game, player, stat(minutes, fp));
     }
 
     pub fn line_stats(&mut self, game: GameId, player: PlayerId, stats: StatLine) {
@@ -115,6 +96,7 @@ impl League {
         let line = self
             .lines
             .iter_mut()
+            .rev()
             .find(|l| l.game == game && l.player == player)
             .unwrap_or_else(|| panic!("no line for {player:?} in {game:?} to mark as started"));
         line.started = true;
@@ -154,5 +136,28 @@ impl League {
             "player {player:?} is on {team:?}, which is neither home nor away in {game:?}"
         );
         team
+    }
+}
+
+/// A `StatLine` with `pts = fp` and everything else 0 (ESPN-standard FP == `fp`).
+pub fn stat(minutes: u16, fp: u16) -> StatLine {
+    StatLine {
+        minutes,
+        pts: fp,
+        fgm: 0,
+        fga: 0,
+        tpm: 0,
+        tpa: 0,
+        ftm: 0,
+        fta: 0,
+        oreb: 0,
+        dreb: 0,
+        reb: 0,
+        ast: 0,
+        stl: 0,
+        blk: 0,
+        tov: 0,
+        pf: 0,
+        plus_minus: 0,
     }
 }

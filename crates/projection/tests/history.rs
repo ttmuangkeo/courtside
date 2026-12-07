@@ -62,9 +62,21 @@ fn zero_minute_line_is_not_played() {
     let b = lg.team("BBB");
     let p = lg.player("P", "C", a);
     let g1 = lg.game(a, b, "2025-01-01T00:00:00Z");
-    lg.line(g1, p, 0, 0);
+    lg.line_stats(
+        g1,
+        p,
+        StatLine {
+            fga: 2,
+            ..support::stat(0, 3)
+        },
+    );
     let h = lg.build(&scoring());
-    assert!(!h.player_log(p, t("2025-02-01T00:00:00Z"))[0].played);
+    let pg = h.player_log(p, t("2025-02-01T00:00:00Z"))[0];
+    assert!(!pg.played);
+    assert_eq!(pg.minutes, 0.0);
+    // Stats on a 0-minute line are kept: 3 pts - 2 fga = 1.
+    assert_eq!(pg.fga, 2.0);
+    assert_eq!(pg.fp, 1.0);
 }
 
 #[test]
@@ -288,6 +300,23 @@ fn unknown_game_lines_and_non_final_games_are_dropped() {
     let far = t("2026-01-01T00:00:00Z");
     assert_eq!(h.player_log(p, far).len(), 1);
     assert_eq!(h.team_games(a, far), &[g1]);
+    // A line whose team is neither home nor away in the game is dropped, not given an opponent.
+    let off_game = BoxScoreLine {
+        game: g1,
+        player: p,
+        team: TeamId(999),
+        started: false,
+        dnp: None,
+        stats: None,
+    };
+    let h2 = courtside_projection::History::build(
+        vec![h0.game(g1).unwrap().clone()],
+        vec![off_game],
+        vec![],
+        &scoring(),
+    );
+    assert!(h2.player_log(p, far).is_empty());
+    assert!(h2.game_lines(g1).is_empty());
     assert!(h.game(GameId(77)).is_some());
     assert!(h.game(GameId(404)).is_none());
 }
@@ -310,6 +339,17 @@ fn shrink_values() {
     assert_eq!(shrink(1.0, 0, 20.0), 0.0);
     assert_eq!(ewma_weights(3, 1.0), vec![1.0, 0.5, 0.25]);
     assert!(ewma_weights(0, 1.0).is_empty());
+    assert_eq!(shrink(1.0, 0, 0.0), 0.0);
+}
+
+#[test]
+fn ratio_values() {
+    use courtside_projection::stats::ratio;
+    assert_eq!(ratio(1.0, 2.0), Some(0.5));
+    assert_eq!(ratio(1.0, 0.0), None);
+    assert_eq!(ratio(1.0, -1.0), None);
+    assert_eq!(ratio(1.0, f64::NAN), None);
+    assert_eq!(ratio(f64::NAN, 1.0), None);
 }
 
 #[test]

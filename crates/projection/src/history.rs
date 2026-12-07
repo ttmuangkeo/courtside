@@ -13,7 +13,8 @@
 //!   next to a parallel `Vec<GameId>`, both sorted by `(tip_at, GameId)`. The tip times are
 //!   contiguous, so the as-of cut is one `partition_point` and the result is a sub-slice of the
 //!   id vec (no allocation).
-//! - Only `Final` games are indexed; lines for unknown or non-final games are dropped.
+//! - Only `Final` games are indexed; lines for unknown or non-final games, or whose team
+//!   didn't play in the game, are dropped.
 //!
 //! # Complexity
 //! `build` is O(L log L) for L lines (sorting dominates). `player_log`, `team_games` and
@@ -29,7 +30,7 @@ use courtside_domain::{
 
 /// One player's line in one game, flattened for fast scans.
 ///
-/// DNP lines are kept with `played == false` and zeroed numbers, so "was on the roster but sat"
+/// DNP (or stats-less) lines are kept with `played == false` and zeroed numbers, so "was on the roster but sat"
 /// is distinguishable from "no line at all".
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlayerGame {
@@ -41,7 +42,7 @@ pub struct PlayerGame {
     pub venue: Option<VenueId>,
     pub home: bool,
     pub started: bool,
-    /// `dnp.is_none() && minutes > 0`.
+    /// `dnp.is_none() && minutes > 0`. A 0-minute line with stats keeps its numbers.
     pub played: bool,
     pub minutes: f64,
     /// Fantasy points under the league's `ScoringSettings`.
@@ -88,7 +89,10 @@ pub struct History {
 
 impl History {
     /// Index `games` and `lines`. Every game is kept for [`History::game`], but only final games
-    /// (and their lines) enter the time indexes; lines for unknown or non-final games are dropped.
+    /// (and their lines) enter the time indexes; lines for unknown or non-final games, or whose
+    /// team didn't play in the game, are dropped.
+    ///
+    /// Assumes at most one line per (game, player) — the store's primary key guarantees it.
     pub fn build(
         games: Vec<Game>,
         lines: Vec<BoxScoreLine>,
@@ -116,7 +120,10 @@ impl History {
         let mut player_logs: HashMap<PlayerId, Vec<PlayerGame>> = HashMap::new();
         let mut game_lines: HashMap<GameId, Vec<PlayerGame>> = HashMap::new();
         for line in lines {
-            let Some(game) = games.get(&line.game).filter(|g| g.status.is_final()) else {
+            let Some(game) = games
+                .get(&line.game)
+                .filter(|g| g.status.is_final() && (line.team == g.home || line.team == g.away))
+            else {
                 continue;
             };
             let pg = player_game(game, &line, scoring);
@@ -140,10 +147,13 @@ impl History {
         }
     }
 
+    /// Not as-of filtered; call with ids from `team_games` / `games_in`, or the target game itself.
     pub fn game(&self, id: GameId) -> Option<&Game> {
         self.games.get(&id)
     }
 
+    /// `Player.team` is today's team, not the team as of a past date — use
+    /// [`History::current_team`] for anything as-of.
     pub fn player(&self, id: PlayerId) -> Option<&Player> {
         self.players.get(&id)
     }
@@ -157,6 +167,8 @@ impl History {
     }
 
     /// Every line of one game, ascending by player id.
+    ///
+    /// Not as-of filtered; call with ids from `team_games` / `games_in`, or the target game itself.
     pub fn game_lines(&self, g: GameId) -> &[PlayerGame] {
         self.game_lines.get(&g).map_or(&[], Vec::as_slice)
     }
@@ -202,8 +214,8 @@ fn player_game(game: &Game, line: &BoxScoreLine, scoring: &ScoringSettings) -> P
     let home = line.team == game.home;
     let opponent = if home { game.away } else { game.home };
     let (played, minutes, fp, fga, fta, oreb, tov) = match (&line.dnp, &line.stats) {
-        (None, Some(s)) if s.minutes > 0 => (
-            true,
+        (None, Some(s)) => (
+            s.minutes > 0,
             f64::from(s.minutes),
             scoring.fantasy_points(s),
             f64::from(s.fga),
