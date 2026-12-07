@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use clap::Parser;
-use courtside_cli::backtest_cmd::{self, Mode};
-use courtside_cli::project_cmd::{outs_from_statuses, render_scorecard};
+use courtside_cli::backtest_cmd::{self, InjuryCoverage, Mode};
+use courtside_cli::project_cmd::{missing_report_note, outs_from_statuses, render_scorecard};
 use courtside_cli::{Cli, Command};
 use courtside_domain::{
     BoxScoreLine, Game, GameId, GameStatus, InjuryStatus, Player, PlayerId, Position,
@@ -282,11 +282,99 @@ fn render_report_shows_ablation_delta() {
             },
         ],
     };
-    let out = backtest_cmd::render_report(&report);
+    let out = backtest_cmd::render_report(&report, None);
     for want in [
         "asof", "12", "240", "7.500", "7.900", "-0.250", "Minutes", "7.800", "+0.300", "Arena",
         "7.450", "-0.050",
     ] {
         assert!(out.contains(want), "missing {want}: {out}");
     }
+    assert!(!out.contains("No injury report"), "{out}");
+
+    let coverage = InjuryCoverage {
+        games: 12,
+        without_report: 5,
+    };
+    let out = backtest_cmd::render_report(&report, Some(coverage));
+    assert!(out.contains("No injury report"), "{out}");
+    assert!(out.contains("5 of 12 games"), "{out}");
+}
+
+#[test]
+fn injury_coverage_warns_only_when_reports_are_missing() {
+    let full = InjuryCoverage {
+        games: 1230,
+        without_report: 0,
+    };
+    assert_eq!(full.warning(), None);
+    let partial = InjuryCoverage {
+        games: 1230,
+        without_report: 812,
+    };
+    let w = partial.warning().expect("warning");
+    assert!(w.starts_with("warning: 812 of 1230 games"), "{w}");
+    assert!(w.contains("live polling"), "{w}");
+}
+
+#[test]
+fn missing_report_note_only_for_an_empty_report() {
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let at = t("2026-12-07T20:00:00Z");
+    let note = missing_report_note(&tonight, at, &HashMap::new()).expect("note");
+    assert!(note.contains("no injury report"), "{note}");
+    assert!(note.contains("team 7 @ team 13"), "{note}");
+    assert!(note.contains("2026-12-07 20:00 UTC"), "{note}");
+
+    let some: HashMap<PlayerId, InjuryStatus> = [(PlayerId(1), InjuryStatus::Questionable)]
+        .into_iter()
+        .collect();
+    assert_eq!(missing_report_note(&tonight, at, &some), None);
+}
+
+#[test]
+fn render_scorecard_skips_dead_games() {
+    let h = history();
+    let postponed = game(4, "2026-12-08T00:30:00Z", GameStatus::Postponed);
+    let canceled = game(5, "2026-12-08T03:00:00Z", GameStatus::Canceled);
+    let out = render_scorecard(&[(postponed, vec![]), (canceled, vec![])], &h);
+    assert!(
+        out.contains("team 7 @ team 13: postponed - not projected"),
+        "{out}"
+    );
+    assert!(
+        out.contains("team 7 @ team 13: canceled - not projected"),
+        "{out}"
+    );
+    assert!(!out.contains("Player"), "no table for dead games: {out}");
+}
+
+#[test]
+fn render_scorecard_ignores_negligible_reasons() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let adj = |factor, delta_fp: f64, reason: &str| Adjustment {
+        factor,
+        delta_fp,
+        n: 5,
+        reason: reason.to_string(),
+    };
+    let proj = Projection {
+        game: tonight.id,
+        player: PlayerId(1),
+        team: HOME,
+        baseline_fp: 21.0,
+        projected_fp: 21.3,
+        delta: 0.3,
+        confidence: Confidence::Medium,
+        // The tiny ones are larger in list order and would tie for slot two.
+        adjustments: vec![
+            adj(Factor::Dvp, -0.04, "-0.0: tiny dvp"),
+            adj(Factor::Pace, 0.049, "+0.0: tiny pace"),
+            adj(Factor::Arena, 0.3, "+0.3: real arena"),
+        ],
+    };
+    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    assert!(out.contains("+0.3: real arena"), "{out}");
+    assert!(!out.contains("tiny dvp"), "{out}");
+    assert!(!out.contains("tiny pace"), "{out}");
 }

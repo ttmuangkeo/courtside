@@ -3,18 +3,23 @@
 //! Loads the same history as `project`, decides each game's OUT set by `mode`
 //! and hands everything to the pure [`backtest`]. In `asof` mode the injury
 //! reports are read from the store up front into a per-game map, because the
-//! engine's `outs` callback is synchronous and pure. Read-only on the database.
+//! engine's `outs` callback is synchronous and pure. Games whose report was
+//! empty at tip (typically before live injury polling began) are counted and
+//! flagged ([`InjuryCoverage`]): their as-of OUT sets are empty by necessity,
+//! not by knowledge. Read-only on the database.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::NaiveDate;
 use clap::ValueEnum;
 use comfy_table::{Table, presets};
-use courtside_domain::{GameId, PlayerId, nba_game_date};
-use courtside_projection::{BacktestReport, History, ModelParams, backtest, hindsight_outs};
+use courtside_domain::{GameId, PlayerId};
+use courtside_projection::{
+    BacktestReport, History, ModelParams, backtest, backtest_games, hindsight_outs,
+};
 use courtside_store::Store;
 
 use crate::project_cmd::{InjuryReports, load_history, outs_from_statuses};
@@ -40,8 +45,40 @@ impl Mode {
     }
 }
 
+/// How much of an as-of backtest had an injury report to work from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InjuryCoverage {
+    /// Games backtested.
+    pub games: u32,
+    /// Of those, games with no injury report on file before tip (the as-of
+    /// report was empty, so nobody was OUT).
+    pub without_report: u32,
+}
+
+impl InjuryCoverage {
+    /// A warning when any game lacked an injury report, else `None`.
+    pub fn warning(&self) -> Option<String> {
+        (self.without_report > 0).then(|| {
+            format!(
+                "warning: {} of {} games had no injury report before tip - as-of outs are empty for them; \
+                 run as-of only over dates since live polling began",
+                self.without_report, self.games
+            )
+        })
+    }
+}
+
+/// A backtest result plus, in as-of mode, its injury-report coverage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BacktestRun {
+    pub report: BacktestReport,
+    /// `Some` in as-of mode only.
+    pub coverage: Option<InjuryCoverage>,
+}
+
 /// Run the command against `store`, print the report, and write it as JSON to
-/// `json` when given.
+/// `json` when given. The coverage warning goes to stderr as well as into the
+/// table.
 pub async fn run(
     store: &Store,
     from: NaiveDate,
@@ -49,10 +86,13 @@ pub async fn run(
     mode: Mode,
     json: Option<PathBuf>,
 ) -> Result<()> {
-    let report = report(store, from, to, mode).await?;
-    print!("{}", render_report(&report));
+    let run = report(store, from, to, mode).await?;
+    if let Some(warning) = run.coverage.and_then(|c| c.warning()) {
+        eprintln!("{warning}");
+    }
+    print!("{}", render_report(&run.report, run.coverage));
     if let Some(path) = json {
-        let body = serde_json::to_string_pretty(&report)? + "\n";
+        let body = serde_json::to_string_pretty(&run.report)? + "\n";
         std::fs::write(&path, body).with_context(|| format!("write {}", path.display()))?;
         println!("wrote {}", path.display());
     }
@@ -66,61 +106,78 @@ pub async fn report(
     from: NaiveDate,
     to: NaiveDate,
     mode: Mode,
-) -> Result<BacktestReport> {
+) -> Result<BacktestRun> {
     ensure!(from <= to, "--from {from} is after --to {to}");
     let h = load_history(store).await?;
     let params = ModelParams::default();
 
     Ok(match mode {
-        Mode::Hindsight => backtest(
-            &h,
-            from,
-            to,
-            mode.as_str(),
-            &|g| hindsight_outs(&h, g, &params),
-            &params,
-        ),
-        Mode::Asof => {
-            let outs = asof_outs(store, &h, from, to, &params).await?;
-            backtest(
+        Mode::Hindsight => BacktestRun {
+            report: backtest(
                 &h,
                 from,
                 to,
                 mode.as_str(),
-                &|g| outs.get(&g.id).cloned().unwrap_or_default(),
+                &|g| hindsight_outs(&h, g, &params),
                 &params,
-            )
+            ),
+            coverage: None,
+        },
+        Mode::Asof => {
+            let (outs, coverage) = asof_outs(store, &h, from, to, &params).await?;
+            let report = backtest(
+                &h,
+                from,
+                to,
+                mode.as_str(),
+                // Built from `backtest_games`, the same selection `backtest` uses.
+                &|g| {
+                    outs.get(&g.id)
+                        .expect("as-of outs precomputed for every backtest game")
+                        .clone()
+                },
+                &params,
+            );
+            BacktestRun {
+                report,
+                coverage: Some(coverage),
+            }
         }
     })
 }
 
-/// OUT sets for every final game in `h` whose ET date is in `[from, to]`, from
-/// the injury report as of its tip. One query per distinct tip time.
+/// OUT sets for every game [`backtest`] will project ([`backtest_games`]), from
+/// the injury report as of its tip, and how many of those reports were empty.
+/// One query per distinct tip time.
 async fn asof_outs(
     store: &Store,
     h: &History,
     from: NaiveDate,
     to: NaiveDate,
     params: &ModelParams,
-) -> Result<HashMap<GameId, HashSet<PlayerId>>> {
+) -> Result<(HashMap<GameId, HashSet<PlayerId>>, InjuryCoverage)> {
     let mut reports = InjuryReports::default();
     let mut outs = HashMap::new();
-    let games = h
-        .games_in(DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC)
-        .iter()
-        .filter_map(|&id| h.game(id))
-        .filter(|g| (from..=to).contains(&nba_game_date(g.tip_at)));
-    for game in games {
+    let mut coverage = InjuryCoverage {
+        games: 0,
+        without_report: 0,
+    };
+    for game in backtest_games(h, from, to) {
         let statuses = reports.at(store, game.tip_at).await?;
+        coverage.games += 1;
+        if statuses.is_empty() {
+            coverage.without_report += 1;
+        }
         outs.insert(game.id, outs_from_statuses(h, game, statuses, params));
     }
-    Ok(outs)
+    Ok((outs, coverage))
 }
 
-/// A summary table (mode, counts, MAE model vs. baseline, bias) and an
-/// ablation table. In the ablation, `Δ vs model` = MAE without the factor −
-/// MAE with it: positive means the factor earns its keep.
-pub fn render_report(r: &BacktestReport) -> String {
+/// A summary table (mode, counts, MAE model vs. baseline, bias, and in as-of
+/// mode the games without an injury report) and an ablation table. In the
+/// ablation, `Δ vs model` = MAE without the factor − MAE with it: positive
+/// means the factor earns its keep.
+pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> String {
     let mut summary = Table::new();
     summary
         .load_preset(presets::UTF8_FULL_CONDENSED)
@@ -134,6 +191,12 @@ pub fn render_report(r: &BacktestReport) -> String {
         ("Bias (model)", signed(r.bias_model, 3)),
     ] {
         summary.add_row([k.to_string(), v]);
+    }
+    if let Some(c) = coverage {
+        summary.add_row([
+            "No injury report".to_string(),
+            format!("{} of {} games", c.without_report, c.games),
+        ]);
     }
 
     let mut ablation = Table::new();

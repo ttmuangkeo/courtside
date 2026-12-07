@@ -29,17 +29,24 @@ async fn main() -> Result<()> {
     }
     let cfg = Config::from_env()?;
 
-    // Never log database_url: it contains the password.
-    let store = Store::connect(&cfg.database_url)
-        .await
-        .context("connect to database")?;
+    // Never log database_url: it contains the password. The reporting commands
+    // run against the live database and must not write it, so they get a
+    // read-only pool (any write fails); backfill/replay get a normal one.
+    let store = match cli.command {
+        Command::Project { .. } | Command::Backtest { .. } => {
+            Store::connect_read_only(&cfg.database_url).await
+        }
+        Command::Backfill { .. } | Command::Replay { .. } => {
+            Store::connect(&cfg.database_url).await
+        }
+    }
+    .context("connect to database")?;
 
     // Exit codes: 0 clean, 1 fatal error (anyhow), 2 finished but some work
     // failed (backfill/replay only), so a script or operator does not mistake a
     // partial run for clean. clap also exits 2 on a usage error, before any work.
     match cli.command {
-        // Read-only: no migrations, no ESPN client. These run against the live
-        // database, which they must not write.
+        // Read-only: no migrations, no ESPN client, read-only pool.
         Command::Project { date, json } => project_cmd::run(&store, date, json).await?,
         Command::Backtest {
             from,

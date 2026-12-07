@@ -89,7 +89,7 @@ pub fn backtest(
     outs: &dyn Fn(&Game) -> HashSet<PlayerId>,
     params: &ModelParams,
 ) -> BacktestReport {
-    let games = games_on_dates(h, from, to);
+    let games = backtest_games(h, from, to);
 
     // One fit per month that has games, keyed by (year, month) of the ET game date.
     let mut models: BTreeMap<(i32, u32), OppStarterModel> = BTreeMap::new();
@@ -190,8 +190,10 @@ fn evaluate(h: &History, cases: &[Case], params: &ModelParams) -> Totals {
     t
 }
 
-/// Final games whose ET game date is in `[from, to]`, ascending by `(tip_at, id)`.
-fn games_on_dates(h: &History, from: NaiveDate, to: NaiveDate) -> Vec<&Game> {
+/// The games [`backtest`] projects: final games in `h` whose ET game date ([`nba_game_date`]) is
+/// in `[from, to]` (inclusive), ascending by `(tip_at, id)`. Empty when `from > to`. Public so a
+/// caller precomputing per-game inputs (e.g. as-of OUT sets) covers exactly the same games.
+pub fn backtest_games(h: &History, from: NaiveDate, to: NaiveDate) -> Vec<&Game> {
     if from > to {
         return Vec::new();
     }

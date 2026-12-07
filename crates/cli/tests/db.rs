@@ -2,7 +2,7 @@
 //! `project` (as-of injury OUTs) and `backtest` (hindsight vs. as-of).
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use courtside_cli::backtest_cmd::{self, Mode};
+use courtside_cli::backtest_cmd::{self, InjuryCoverage, Mode};
 use courtside_cli::project_cmd::{render_scorecard, scorecard};
 use courtside_domain::{
     BoxScoreLine, Game, GameId, GameStatus, InjuryReport, InjuryStatus, Player, PlayerId, Position,
@@ -181,6 +181,7 @@ async fn project_uses_injury_report_as_of_now(pool: PgPool) {
         .expect("one game");
     assert_eq!(card.games.len(), 1);
     assert_eq!(card.games[0].0.id, TONIGHT);
+    assert!(card.notes.is_empty(), "{:?}", card.notes);
     let mut want: Vec<PlayerId> = roster(HOME).into_iter().chain(roster(AWAY)).collect();
     want.retain(|&p| p != PlayerId(101) && p != PlayerId(102));
     assert_eq!(projected(&card), want);
@@ -198,6 +199,58 @@ async fn project_uses_injury_report_as_of_now(pool: PgPool) {
         .unwrap();
     assert!(projected(&card).contains(&PlayerId(101)));
     assert!(!projected(&card).contains(&PlayerId(102)));
+    assert!(card.notes.is_empty(), "{:?}", card.notes);
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn project_notes_a_missing_injury_report(pool: PgPool) {
+    let store = Store::from_pool(pool);
+    seed(&store).await;
+    // Before the first snapshot (Nov 30 12:00Z) there is no report at all:
+    // everyone is projected and the scorecard says why nobody is OUT.
+    let card = scorecard(&store, d("2026-12-07"), t("2026-11-29T00:00:00Z"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(projected(&card).len(), 10);
+    assert_eq!(card.notes.len(), 1, "{:?}", card.notes);
+    assert!(
+        card.notes[0].contains("no injury report") && card.notes[0].contains("team 2 @ team 1"),
+        "{}",
+        card.notes[0]
+    );
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn project_skips_postponed_games(pool: PgPool) {
+    let store = Store::from_pool(pool);
+    seed(&store).await;
+    store
+        .upsert_games(&[Game {
+            id: GameId(12),
+            tip_at: t("2026-12-08T03:00:00Z"),
+            home: AWAY,
+            away: HOME,
+            venue: None,
+            status: GameStatus::Postponed,
+        }])
+        .await
+        .unwrap();
+
+    let card = scorecard(&store, d("2026-12-07"), t("2026-12-07T20:00:00Z"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(card.games.len(), 2);
+    assert_eq!(card.games[1].0.id, GameId(12));
+    assert!(card.games[1].1.is_empty(), "postponed game was projected");
+    assert!(!card.games[0].1.is_empty());
+
+    let text = render_scorecard(&card.games, &card.history);
+    assert!(
+        text.contains("team 1 @ team 2: postponed - not projected"),
+        "{text}"
+    );
 }
 
 #[sqlx::test(migrations = "../store/migrations")]
@@ -224,6 +277,18 @@ async fn backtest_asof_drops_players_reported_out(pool: PgPool) {
     let asof = backtest_cmd::report(&store, from, to, Mode::Asof)
         .await
         .unwrap();
+    // Games 5 and 6 tip before the first snapshot (Nov 30 12:00Z).
+    assert_eq!(hindsight.coverage, None);
+    assert_eq!(
+        asof.coverage,
+        Some(InjuryCoverage {
+            games: 6,
+            without_report: 2
+        })
+    );
+    let warning = asof.coverage.unwrap().warning().expect("a warning");
+    assert!(warning.contains("2 of 6 games"), "{warning}");
+    let (hindsight, asof) = (hindsight.report, asof.report);
 
     assert_eq!(hindsight.mode, "hindsight");
     assert_eq!(asof.mode, "asof");

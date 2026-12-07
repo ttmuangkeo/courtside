@@ -14,7 +14,7 @@ pub use history::HistoryRows;
 pub use raw::RawRow;
 
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 
 /// Errors from the store.
 #[derive(Debug, thiserror::Error)]
@@ -46,6 +46,24 @@ impl Store {
     /// Connect with a small pool (the workload is a few pollers plus a web app).
     pub async fn connect(url: &str) -> Result<Store> {
         let pool = PgPoolOptions::new().max_connections(5).connect(url).await?;
+        Ok(Store { pool })
+    }
+
+    /// Connect read-only: every session starts with
+    /// `default_transaction_read_only = on`, so any write (INSERT, UPDATE,
+    /// DDL, migrations) fails with a database error. For reporting tools that
+    /// run against the live database and must never change it.
+    pub async fn connect_read_only(url: &str) -> Result<Store> {
+        Store::connect_read_only_with(url.parse()?).await
+    }
+
+    /// [`Store::connect_read_only`] from parsed options (tests use this).
+    pub async fn connect_read_only_with(options: PgConnectOptions) -> Result<Store> {
+        let options = options.options([("default_transaction_read_only", "on")]);
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect_with(options)
+            .await?;
         Ok(Store { pool })
     }
 
