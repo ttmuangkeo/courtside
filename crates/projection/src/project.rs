@@ -6,8 +6,8 @@
 //! a baseline gets:
 //! 1. `baseline_fp = base.rate × base.minutes`.
 //! 2. A `Minutes` adjustment `base.rate × (expected − base.minutes)`, where `expected` comes from
-//!    [`expected_minutes`] (minutes freed by OUT teammates, redistributed). Omitted when the
-//!    player's minutes don't change.
+//!    [`expected_minutes`] (minutes freed by OUT teammates, redistributed). Omitted (and so not
+//!    counted) when `|delta_fp| < 0.05`, i.e. when it would print as `+0.0`.
 //! 3. Each other factor in [`Factor::ALL`] order (Usage, DvP, opponent starter out, pace,
 //!    head-to-head, arena), priced at `expected` minutes. Usage moves the per-minute rate, so it
 //!    doesn't double count the Minutes adjustment.
@@ -27,6 +27,9 @@ use crate::factors::{Adjustment, Ctx, OppStarterModel, arena, dvp, h2h, pace, us
 use crate::history::History;
 use crate::minutes::{MinutesPlan, expected_minutes};
 use crate::params::{Factor, ModelParams};
+
+/// A Minutes adjustment smaller than this (in FP) is omitted: it would read `+0.0`.
+const MIN_MINUTES_DELTA_FP: f64 = 0.05;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Confidence {
@@ -123,6 +126,11 @@ fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Project
         };
         adjustments.extend(adj);
     }
+    debug_assert!(
+        adjustments.iter().all(|a| a.delta_fp.is_finite()),
+        "non-finite adjustment: {adjustments:?}"
+    );
+    // Release safety net: never let a bad factor poison the projection.
     adjustments.retain(|a| a.delta_fp.is_finite());
 
     let baseline_fp = c.base.fp();
@@ -141,13 +149,13 @@ fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Project
 }
 
 /// `base.rate × (expected − base.minutes)`, naming the OUT teammates whose minutes were freed.
-/// `None` when the player's minutes don't change.
+/// `None` when `|delta_fp| < MIN_MINUTES_DELTA_FP` (including no change at all).
 fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
     let shift = c.expected_minutes - c.base.minutes;
-    if shift == 0.0 {
+    let delta_fp = c.base.rate * shift;
+    if delta_fp.abs() < MIN_MINUTES_DELTA_FP {
         return None;
     }
-    let delta_fp = c.base.rate * shift;
     let mut reason = format!(
         "{delta_fp:+.1}: {:.1} {} minutes ({:.1} expected vs {:.1} baseline)",
         shift.abs(),
@@ -174,4 +182,37 @@ fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
         n: c.base.games,
         reason,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conf(games: u32, shift: f64) -> Confidence {
+        let base = Baseline {
+            rate: 1.0,
+            minutes: 20.0,
+            games,
+        };
+        Confidence::of(&base, 20.0 + shift)
+    }
+
+    #[test]
+    fn confidence_thresholds() {
+        // Proves the spec boundaries: Low if games < 8 or |shift| > 8; High if games >= 20 and
+        // |shift| <= 3; else Medium. Shifts are checked in both directions.
+        for sign in [1.0, -1.0] {
+            assert_eq!(conf(7, 0.0), Confidence::Low);
+            assert_eq!(conf(8, 0.0), Confidence::Medium);
+            assert_eq!(conf(19, 0.0), Confidence::Medium);
+            assert_eq!(conf(20, 0.0), Confidence::High);
+            assert_eq!(conf(20, sign * 3.0), Confidence::High);
+            assert_eq!(conf(20, sign * 3.01), Confidence::Medium);
+            assert_eq!(conf(20, sign * 8.0), Confidence::Medium);
+            assert_eq!(conf(20, sign * 8.01), Confidence::Low);
+            assert_eq!(conf(8, sign * 8.0), Confidence::Medium);
+            assert_eq!(conf(8, sign * 8.01), Confidence::Low);
+            assert_eq!(conf(7, sign * 3.0), Confidence::Low);
+        }
+    }
 }

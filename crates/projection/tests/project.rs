@@ -270,6 +270,53 @@ fn outs_not_projected() {
     assert!(ps.iter().all(|p| p.game == w.target));
 }
 
+#[test]
+fn negligible_minutes_shift_omitted() {
+    // Proves: a Minutes adjustment under 0.05 FP (it would read "+0.0") is omitted — and so not
+    // counted — while a slightly larger one is kept. A fringe SF who played 1 minute in the last
+    // 5 games is OUT, freeing 0.2 minutes: Wiggins (SF, double weight) gets 0.08 FP, Poole and
+    // Looney under 0.04.
+    let mut lg = League::new();
+    let a = lg.team("GSW");
+    let b = lg.team("BOS");
+    let curry = lg.player("Curry", "PG", a);
+    let poole = lg.player("Poole", "SG", a);
+    let wiggins = lg.player("Wiggins", "SF", a);
+    let looney = lg.player("Looney", "C", a);
+    let fringe = lg.player("Fringe", "SF", a);
+    let opp = lg.player("White", "PG", b);
+    for i in 0..30 {
+        let g = lg.game(a, b, &tip(24 * i));
+        lg.line(g, curry, 34, 40);
+        lg.line(g, poole, 24, 24);
+        lg.line(g, wiggins, 30, 30);
+        lg.line(g, looney, 28, 28);
+        lg.line(g, opp, 34, 34);
+        if i == 27 {
+            lg.line(g, fringe, 1, 0);
+        }
+    }
+    let target = lg.game(a, b, &tip(24 * 30));
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+    let ps = project(&h, target, &outs(&[fringe]), &params);
+
+    for p in [poole, looney] {
+        let p = find(&ps, p);
+        assert_eq!(adj_delta(p, Factor::Minutes), None, "{p:?}");
+        let sum: f64 = p.adjustments.iter().map(|a| a.delta_fp).sum();
+        assert!((p.projected_fp - p.baseline_fp - sum).abs() < 1e-9, "{p:?}");
+    }
+    let w = find(&ps, wiggins);
+    let m = w
+        .adjustments
+        .iter()
+        .find(|a| a.factor == Factor::Minutes)
+        .expect("Wiggins keeps his Minutes adjustment");
+    assert!(m.reason.starts_with("+0.1: "), "{}", m.reason);
+    assert!(m.reason.contains("Fringe"), "{}", m.reason);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Ablation
 // ---------------------------------------------------------------------------------------------
@@ -382,6 +429,13 @@ fn reasons_have_numbers() {
                         "{}",
                         a.reason
                     );
+                    if a.factor == Factor::Minutes {
+                        assert!(
+                            !a.reason.starts_with("+0.0") && !a.reason.starts_with("-0.0"),
+                            "negligible Minutes adjustment kept: {}",
+                            a.reason
+                        );
+                    }
                     seen.insert(a.factor);
                 }
             }
