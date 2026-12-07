@@ -36,7 +36,7 @@ async fn injury_snapshot_only_on_change(pool: PgPool) {
     let out = report(10, InjuryStatus::Out, Some("ankle"));
     assert_eq!(
         store
-            .apply_injuries(&[out.clone()], t("2026-12-06T10:00:00Z"), true)
+            .apply_injuries(std::slice::from_ref(&out), t("2026-12-06T10:00:00Z"), true)
             .await
             .unwrap(),
         1
@@ -253,7 +253,10 @@ async fn games_on_uses_et_date(pool: PgPool) {
         venue: Some(VenueId(5)),
         status: GameStatus::Scheduled,
     };
-    store.upsert_games(&[game.clone()]).await.unwrap();
+    store
+        .upsert_games(std::slice::from_ref(&game))
+        .await
+        .unwrap();
     let d6 = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
     let d7 = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
     assert_eq!(store.games_on(d6).await.unwrap(), vec![game.clone()]);
@@ -278,7 +281,10 @@ async fn player_upsert_keeps_known_position(pool: PgPool) {
         position: Some(Position::PG),
         team: Some(TeamId(1)),
     };
-    store.upsert_players(&[p.clone()]).await.unwrap();
+    store
+        .upsert_players(std::slice::from_ref(&p))
+        .await
+        .unwrap();
     p.position = None;
     p.team = None;
     store.upsert_players(&[p]).await.unwrap();
