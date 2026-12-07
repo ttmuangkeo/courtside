@@ -36,7 +36,8 @@ pub struct BackfillReport {
 /// skip a game whose final box was never captured.
 ///
 /// Per-day and per-game failures are logged and skipped; re-running the same
-/// range picks up exactly what is missing.
+/// range picks up exactly what is missing. An ESPN 429 is not a failure: the
+/// run pauses (globally, in the rate limiter) and retries the same request.
 pub async fn backfill(
     ing: &Ingestor,
     store: &Store,
@@ -47,7 +48,7 @@ pub async fn backfill(
     let mut report = BackfillReport::default();
     for date in from.iter_days().take_while(|d| *d <= to) {
         report.days += 1;
-        if let Err(e) = ing.run_job(&Endpoint::Scoreboard { date }).await {
+        if let Err(e) = ing.run_job_patiently(&Endpoint::Scoreboard { date }).await {
             tracing::warn!(%date, error = %e, "scoreboard failed; skipping day");
             report.failed_days += 1;
             continue;
@@ -58,7 +59,10 @@ pub async fn backfill(
         for game in games.iter().filter(|g| g.status.is_final()) {
             if store.has_final_box(game.id).await? {
                 skipped += 1;
-            } else if let Err(e) = ing.run_job(&Endpoint::Summary { game: game.id }).await {
+            } else if let Err(e) = ing
+                .run_job_patiently(&Endpoint::Summary { game: game.id })
+                .await
+            {
                 tracing::warn!(%date, game = game.id.0, error = %e, "summary failed; continuing");
                 report.failed_summaries += 1;
             } else {

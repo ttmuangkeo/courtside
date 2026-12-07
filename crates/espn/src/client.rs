@@ -36,9 +36,17 @@ pub enum FetchError {
     /// A non-retryable status, e.g. 404: the request itself is wrong.
     #[error("unexpected status {0}")]
     Status(u16),
-    /// Kept getting 429/5xx/timeouts. `last_status` is `None` if the last try timed out.
+    /// Kept getting 5xx/timeouts. `last_status` is `None` if the last try timed out.
     #[error("gave up after retries (last status: {last_status:?})")]
     RetriesExhausted { last_status: Option<u16> },
+    /// ESPN answered 429. Not retried here: the shared [`RateLimiter`] is now
+    /// paused for `pause`, so every caller's next request waits it out.
+    /// `retry_after` is what ESPN asked for, if it said.
+    #[error("rate limited by ESPN; all requests paused for {}s", pause.as_secs())]
+    RateLimited {
+        retry_after: Option<Duration>,
+        pause: Duration,
+    },
 }
 
 /// Polite ESPN HTTP client: every attempt, retries included, waits on the
@@ -59,6 +67,8 @@ enum Attempt {
     },
     /// Worth retrying; carries the status, or `None` for a timeout.
     Transient(Option<u16>),
+    /// HTTP 429, with the parsed `Retry-After` if ESPN sent one.
+    RateLimited(Option<Duration>),
 }
 
 impl EspnClient {
@@ -83,8 +93,13 @@ impl EspnClient {
         self
     }
 
-    /// Fetch `ep`, retrying 429, 5xx and timeouts up to 4 times with backoff
+    /// Fetch `ep`, retrying 5xx and timeouts up to 4 times with backoff
     /// `base * 2^n` (±20 % jitter so restarts don't line up). Other 4xx fail fast.
+    ///
+    /// A 429 is different: it means "this client is too fast", not "this
+    /// request failed". It pauses the shared [`RateLimiter`] (honouring
+    /// `Retry-After`) and returns [`FetchError::RateLimited`] at once, so the
+    /// caller decides whether to retry; its next request waits out the pause.
     pub async fn fetch(&self, ep: &Endpoint) -> Result<Fetched, FetchError> {
         let url = ep.url(&self.site_base);
         let mut retry = 0;
@@ -92,6 +107,7 @@ impl EspnClient {
             self.limiter.acquire().await;
             let last_status = match self.attempt(url.clone()).await? {
                 Attempt::Success { status, body } => {
+                    self.limiter.note_success();
                     return Ok(Fetched {
                         endpoint: ep.clone(),
                         sha256: hex::encode(Sha256::digest(&body)),
@@ -101,6 +117,10 @@ impl EspnClient {
                     });
                 }
                 Attempt::Transient(status) => status,
+                Attempt::RateLimited(retry_after) => {
+                    let pause = self.limiter.note_rate_limited(retry_after);
+                    return Err(FetchError::RateLimited { retry_after, pause });
+                }
             };
             if retry == MAX_RETRIES {
                 return Err(FetchError::RetriesExhausted { last_status });
@@ -125,7 +145,15 @@ impl EspnClient {
             Err(e) => return Err(FetchError::Http(e)),
         };
         let status = resp.status();
-        if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            let retry_after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| parse_retry_after(v, Utc::now()));
+            return Ok(Attempt::RateLimited(retry_after));
+        }
+        if status.is_server_error() {
             return Ok(Attempt::Transient(Some(status.as_u16())));
         }
         if !status.is_success() {
@@ -141,6 +169,20 @@ impl EspnClient {
             Err(e) => Err(FetchError::Http(e)),
         }
     }
+}
+
+/// Parse an HTTP `Retry-After` value (RFC 9110 §10.2.3): either whole seconds
+/// (`"120"`) or an HTTP-date (`"Wed, 21 Oct 2026 07:28:00 GMT"`), which is
+/// turned into a delay from `now` (a past date means zero). `None` when it is
+/// neither, and the caller falls back to its own cool-down.
+pub fn parse_retry_after(value: &str, now: DateTime<Utc>) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(secs) = value.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
+    }
+    // IMF-fixdate, the form servers send today, is valid RFC 2822.
+    let at = DateTime::parse_from_rfc2822(value).ok()?;
+    Some((at.to_utc() - now).to_std().unwrap_or(Duration::ZERO))
 }
 
 /// `base * 2^retry`, scaled by a uniform factor in [0.8, 1.2].

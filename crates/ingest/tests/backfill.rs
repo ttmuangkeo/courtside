@@ -282,3 +282,45 @@ async fn replay_rebuilds(pool: PgPool) {
     assert_eq!(report.rows, 2);
     assert_eq!(fact_counts(&pool).await, before);
 }
+
+/// A 429 pauses the run (here for the 1 s ESPN asks for) and then retries the
+/// same request; the day is not marked failed.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn backfill_waits_out_a_rate_limit_instead_of_failing(pool: PgPool) {
+    let server = MockServer::start().await;
+    for p in ["/scoreboard", "/summary"] {
+        Mock::given(method("GET"))
+            .and(path(p))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+    }
+    serve_espn(&server).await;
+    let root = TempDir::new().unwrap();
+    let ing = ingestor(&server, pool.clone(), root.path());
+    let store = Store::from_pool(pool.clone());
+
+    let start = std::time::Instant::now();
+    let r = backfill(&ing, &store, d6(), d6()).await.unwrap();
+
+    assert_eq!(
+        (
+            r.days,
+            r.summaries_fetched,
+            r.failed_days,
+            r.failed_summaries
+        ),
+        (1, 1, 0, 0)
+    );
+    // Two 1 s pauses, each honoured before the retry.
+    assert!(
+        start.elapsed() >= Duration::from_secs(2),
+        "{:?}",
+        start.elapsed()
+    );
+    let reqs = server.received_requests().await.unwrap();
+    let hits = |p: &str| reqs.iter().filter(|r| r.url.path() == p).count();
+    assert_eq!((hits("/scoreboard"), hits("/summary")), (2, 2));
+}
