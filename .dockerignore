@@ -1,0 +1,12 @@
+# Keep the build context small and free of secrets.
+target/
+.git/
+.env
+data/
+# Image is backend-only.
+web/
+.superpowers/
+.claude/
+docs/
+# Avoid rustup downloading a second toolchain inside the rust image.
+rust-toolchain.toml
