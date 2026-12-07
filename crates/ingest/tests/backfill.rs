@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use courtside_espn::{Archive, EspnClient, RateLimiter};
+use courtside_espn::{Archive, Endpoint, EspnClient, RateLimiter};
 use courtside_ingest::{Ingestor, backfill, replay};
 use courtside_store::Store;
 use sqlx::PgPool;
@@ -46,6 +46,11 @@ async fn serve_espn(server: &MockServer) {
         .and(path("/summary"))
         .and(query_param("event", GAME))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("summary_final.json")))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/injuries"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(fixture("injuries.json")))
         .mount(server)
         .await;
 }
@@ -157,6 +162,104 @@ async fn backfill_failed_day_is_counted_and_skipped(pool: PgPool) {
     );
 }
 
+/// Backfill one day plus an injuries poll, so every derived table (including
+/// the order-sensitive `injury_snapshots`) is populated and archived.
+async fn populate(ing: &Ingestor, store: &Store) {
+    backfill(ing, store, d6(), d6()).await.unwrap();
+    ing.run_job(&Endpoint::Injuries).await.unwrap();
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn replay_refuses_populated_db_without_rebuild(pool: PgPool) {
+    let server = MockServer::start().await;
+    serve_espn(&server).await;
+    let root = TempDir::new().unwrap();
+    let ing = ingestor(&server, pool.clone(), root.path());
+    let store = Store::from_pool(pool.clone());
+    populate(&ing, &store).await;
+    let before = (
+        fact_counts(&pool).await,
+        count(&pool, "injury_snapshots").await,
+    );
+    assert!(before.1 > 0);
+
+    let err = replay(&ing, &store, &Archive::new(root.path()), false)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("--rebuild"), "{err}");
+    assert_eq!(
+        (
+            fact_counts(&pool).await,
+            count(&pool, "injury_snapshots").await
+        ),
+        before
+    );
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn replay_rebuild_matches_replay_into_empty_db(pool: PgPool) {
+    let server = MockServer::start().await;
+    serve_espn(&server).await;
+    let root = TempDir::new().unwrap();
+    let ing = ingestor(&server, pool.clone(), root.path());
+    let store = Store::from_pool(pool.clone());
+    let archive = Archive::new(root.path());
+    populate(&ing, &store).await;
+
+    // Reference: replay into genuinely empty derived tables.
+    store.truncate_derived().await.unwrap();
+    let report = replay(&ing, &store, &archive, false).await.unwrap();
+    assert_eq!((report.failed, report.rows), (0, 3));
+    let reference = (
+        fact_counts(&pool).await,
+        count(&pool, "injury_snapshots").await,
+    );
+    assert!(reference.0.iter().all(|n| *n > 0));
+    assert!(reference.1 > 0);
+
+    // Rebuild on the now-populated database must land in the same place,
+    // not append a second, back-dated layer of injury rows.
+    let report = replay(&ing, &store, &archive, true).await.unwrap();
+    assert_eq!((report.failed, report.rows), (0, 3));
+    assert_eq!(
+        (
+            fact_counts(&pool).await,
+            count(&pool, "injury_snapshots").await
+        ),
+        reference
+    );
+    assert_eq!(
+        count(&pool, "raw_responses").await,
+        3,
+        "raw index untouched"
+    );
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn backfill_failed_summary_is_counted_and_run_continues(pool: PgPool) {
+    let server = MockServer::start().await;
+    // Scoreboard works; the summary route is unmounted, so it 404s.
+    Mock::given(method("GET"))
+        .and(path("/scoreboard"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(one_game_scoreboard()))
+        .mount(&server)
+        .await;
+    let root = TempDir::new().unwrap();
+    let ing = ingestor(&server, pool.clone(), root.path());
+    let store = Store::from_pool(pool);
+
+    let r = backfill(&ing, &store, d6(), d6()).await.unwrap();
+    assert_eq!(
+        (
+            r.days,
+            r.failed_days,
+            r.failed_summaries,
+            r.summaries_fetched
+        ),
+        (1, 0, 1, 0)
+    );
+}
+
 #[sqlx::test(migrations = "../store/migrations")]
 async fn replay_rebuilds(pool: PgPool) {
     let server = MockServer::start().await;
@@ -169,13 +272,10 @@ async fn replay_rebuilds(pool: PgPool) {
     let before = fact_counts(&pool).await;
     assert!(before.iter().all(|n| *n > 0));
 
-    sqlx::query("TRUNCATE teams, venues, players, games, box_score_lines, injury_snapshots, lineups CASCADE")
-        .execute(&pool)
-        .await
-        .unwrap();
+    store.truncate_derived().await.unwrap();
     assert_eq!(count(&pool, "games").await, 0);
 
-    let report = replay(&ing, &store, &Archive::new(root.path()))
+    let report = replay(&ing, &store, &Archive::new(root.path()), false)
         .await
         .unwrap();
     assert_eq!(report.failed, 0);

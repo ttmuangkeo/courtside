@@ -22,8 +22,12 @@ pub struct BackfillReport {
     pub summaries_fetched: u32,
     pub summaries_skipped: u32,
     pub failed_days: u32,
+    /// Final games whose summary fetch/ingest failed; a re-run retries them.
+    pub failed_summaries: u32,
 }
 
+/// `days` counts days attempted (including failed ones), not days that succeeded.
+///
 /// Walk `from..=to` ascending: fetch each day's scoreboard, then the box score
 /// of every final game whose final box we do not yet hold.
 ///
@@ -56,6 +60,7 @@ pub async fn backfill(
                 skipped += 1;
             } else if let Err(e) = ing.run_job(&Endpoint::Summary { game: game.id }).await {
                 tracing::warn!(%date, game = game.id.0, error = %e, "summary failed; continuing");
+                report.failed_summaries += 1;
             } else {
                 fetched += 1;
             }
@@ -78,11 +83,28 @@ pub struct ReplayReport {
 /// so a fixed parser can rebuild the tables from them. Per-row failures (bad
 /// payload, missing file, unknown endpoint) are counted and logged; only a
 /// database failure while paging aborts the run.
+///
+/// Replay must start from empty derived tables. `injury_snapshots` is an
+/// append-only history that compares each report with the player's latest
+/// snapshot and assumes non-decreasing `observed_at`; replaying old payloads
+/// into a live database would append back-dated rows and fake `Active`
+/// recoveries. So a populated database is refused unless `rebuild` is set, in
+/// which case the derived tables (not `raw_responses`) are truncated first.
+/// The service should be stopped meanwhile.
 pub async fn replay(
     ing: &Ingestor,
     store: &Store,
     archive: &Archive,
+    rebuild: bool,
 ) -> anyhow::Result<ReplayReport> {
+    if rebuild {
+        store.truncate_derived().await?;
+    } else if !store.derived_tables_empty().await? {
+        anyhow::bail!(
+            "derived tables are not empty; replaying into a live database would corrupt \
+             the order-sensitive injury history. Stop the service and run `replay --rebuild`"
+        );
+    }
     let mut report = ReplayReport::default();
     let mut after = 0;
     loop {
