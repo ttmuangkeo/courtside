@@ -6,7 +6,18 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-courtside-ingest.workspace = true
+axum.workspace = true
+chrono.workspace = true
+courtside-domain.workspace = true
+courtside-store.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

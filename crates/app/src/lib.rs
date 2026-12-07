@@ -1,0 +1,59 @@
+//! Service configuration. Lives in the library (not `main.rs`) so the CLI
+//! can reuse it.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use courtside_espn::DEFAULT_SITE_BASE;
+use url::Url;
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub database_url: String,
+    pub archive_dir: PathBuf,
+    pub bind_addr: SocketAddr,
+    pub espn_site_base: Url,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Config> {
+        Config::from_lookup(|k| std::env::var(k).ok())
+    }
+
+    /// Pure core of [`Config::from_env`]: takes the lookup as a parameter so
+    /// tests need no process-global env mutation.
+    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Config> {
+        let database_url = get("DATABASE_URL").context("DATABASE_URL is required")?;
+        let archive_dir = get("ARCHIVE_DIR")
+            .unwrap_or_else(|| "./data/archive".to_string())
+            .into();
+        let bind_addr = get("BIND_ADDR")
+            .unwrap_or_else(|| "127.0.0.1:8080".to_string())
+            .parse()
+            .context("BIND_ADDR must be host:port")?;
+        let base = get("ESPN_SITE_BASE").unwrap_or_else(|| DEFAULT_SITE_BASE.to_string());
+        Ok(Config {
+            database_url,
+            archive_dir,
+            bind_addr,
+            espn_site_base: normalise_base(&base)?,
+        })
+    }
+}
+
+/// Validate the ESPN base URL. `Endpoint::url` uses `Url::join`, which drops
+/// the last path segment of a base lacking a trailing `/` (every job would
+/// 404), and panics on cannot-be-a-base URLs (inside a spawned task). Reject
+/// the latter and fix the former up front.
+fn normalise_base(raw: &str) -> Result<Url> {
+    let mut url = Url::parse(raw).with_context(|| format!("ESPN_SITE_BASE is not a URL: {raw}"))?;
+    if url.cannot_be_a_base() || !matches!(url.scheme(), "http" | "https") {
+        bail!("ESPN_SITE_BASE must be an http(s) URL: {raw}");
+    }
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    Ok(url)
+}
