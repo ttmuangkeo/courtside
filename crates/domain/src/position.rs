@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+/// Coarse position bucket used for defense-vs-position and minute redistribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PosGroup {
+    G,
+    F,
+    C,
+}
+
 /// Player position as ESPN reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Position {
@@ -24,6 +32,15 @@ impl Position {
             "G" => Some(Position::G),
             "F" => Some(Position::F),
             _ => None,
+        }
+    }
+
+    /// Collapse to guard / forward / center (PG, SG, G -> G; SF, PF, F -> F; C -> C).
+    pub fn group(&self) -> PosGroup {
+        match self {
+            Position::PG | Position::SG | Position::G => PosGroup::G,
+            Position::SF | Position::PF | Position::F => PosGroup::F,
+            Position::C => PosGroup::C,
         }
     }
 
@@ -64,5 +81,16 @@ mod tests {
         ] {
             assert_eq!(Position::from_espn(p.as_str()), Some(p));
         }
+    }
+
+    #[test]
+    fn position_groups() {
+        assert_eq!(Position::PG.group(), PosGroup::G);
+        assert_eq!(Position::SG.group(), PosGroup::G);
+        assert_eq!(Position::G.group(), PosGroup::G);
+        assert_eq!(Position::SF.group(), PosGroup::F);
+        assert_eq!(Position::PF.group(), PosGroup::F);
+        assert_eq!(Position::F.group(), PosGroup::F);
+        assert_eq!(Position::C.group(), PosGroup::C);
     }
 }

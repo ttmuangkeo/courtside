@@ -493,6 +493,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "courtside-projection"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "courtside-domain",
+ "serde",
+]
+
+[[package]]
 name = "courtside-store"
 version = "0.1.0"
 dependencies = [
