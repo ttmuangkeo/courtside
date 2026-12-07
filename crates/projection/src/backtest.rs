@@ -30,7 +30,7 @@ use courtside_domain::{Game, PlayerId, nba_game_date};
 use serde::Serialize;
 
 use crate::factors::{OppStarterModel, fit_opp_starter};
-use crate::history::History;
+use crate::history::{History, PlayerGame};
 use crate::params::{Factor, ModelParams};
 use crate::project::project_game;
 
@@ -39,16 +39,21 @@ use crate::project::project_game;
 /// a 0-minute line all count as out.
 pub fn hindsight_outs(h: &History, game: &Game, params: &ModelParams) -> HashSet<PlayerId> {
     let lines = h.game_lines(game.id);
-    let played = |p: PlayerId| {
-        lines
-            .binary_search_by_key(&p, |pg| pg.player)
-            .is_ok_and(|i| lines[i].played)
-    };
     [game.home, game.away]
         .into_iter()
         .flat_map(|t| h.rotation(t, game.tip_at, params.rotation_window))
-        .filter(|&p| !played(p))
+        .filter(|&p| played_line(lines, p).is_none())
         .collect()
+}
+
+/// `p`'s line among one game's `lines` (sorted by player id) when he *played* in it. The single
+/// "did he play" rule shared by [`hindsight_outs`] and scoring, so the two can't drift.
+fn played_line(lines: &[PlayerGame], p: PlayerId) -> Option<&PlayerGame> {
+    lines
+        .binary_search_by_key(&p, |pg| pg.player)
+        .ok()
+        .map(|i| &lines[i])
+        .filter(|pg| pg.played)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,7 +95,7 @@ pub fn backtest(
     let mut models: BTreeMap<(i32, u32), OppStarterModel> = BTreeMap::new();
     for g in &games {
         models
-            .entry(month_key(g))
+            .entry(month_key(g.tip_at))
             .or_insert_with_key(|&(y, m)| fit_opp_starter(h, month_start(y, m), params));
     }
     let cases: Vec<Case> = games
@@ -98,7 +103,7 @@ pub fn backtest(
         .map(|&game| Case {
             game,
             outs: outs(game),
-            model: &models[&month_key(game)],
+            model: &models[&month_key(game.tip_at)],
         })
         .collect();
 
@@ -172,13 +177,7 @@ fn evaluate(h: &History, cases: &[Case], params: &ModelParams) -> Totals {
     for c in cases {
         let lines = h.game_lines(c.game.id);
         for p in project_game(h, c.game, &c.outs, c.model, params) {
-            let Some(actual) = lines
-                .binary_search_by_key(&p.player, |pg| pg.player)
-                .ok()
-                .map(|i| &lines[i])
-                .filter(|pg| pg.played)
-                .map(|pg| pg.fp)
-            else {
+            let Some(actual) = played_line(lines, p.player).map(|pg| pg.fp) else {
                 continue;
             };
             let err = p.projected_fp - actual;
@@ -211,8 +210,9 @@ fn games_on_dates(h: &History, from: NaiveDate, to: NaiveDate) -> Vec<&Game> {
         .collect()
 }
 
-fn month_key(g: &Game) -> (i32, u32) {
-    let d = nba_game_date(g.tip_at);
+/// `(year, month)` of the tip's ET game date: the month whose model serves the game.
+fn month_key(tip_at: DateTime<Utc>) -> (i32, u32) {
+    let d = nba_game_date(tip_at);
     (d.year(), d.month())
 }
 
@@ -224,4 +224,38 @@ fn month_start(year: i32, month: u32) -> DateTime<Utc> {
 
 fn utc_midnight(d: NaiveDate) -> DateTime<Utc> {
     d.and_time(NaiveTime::MIN).and_utc()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(s: &str) -> DateTime<Utc> {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn month_key_and_as_of_at_et_boundary() {
+        // Proves: a tip at 00:30Z on the 1st is still the previous month in ET, so it is served
+        // by the previous month's model, and every model's as_of is <= the tips it serves —
+        // in winter (EST) and summer (EDT), and across a year boundary.
+        let cases = [
+            ("2025-03-01T00:30:00Z", (2025, 2)),  // 19:30 EST Feb 28
+            ("2025-03-01T05:30:00Z", (2025, 3)),  // 00:30 EST Mar 1
+            ("2025-11-01T03:30:00Z", (2025, 10)), // 23:30 EDT Oct 31
+            ("2025-11-01T04:30:00Z", (2025, 11)), // 00:30 EDT Nov 1
+            ("2026-01-01T00:30:00Z", (2025, 12)), // 19:30 EST Dec 31
+            ("2026-01-01T05:00:00Z", (2026, 1)),  // 00:00 EST Jan 1
+        ];
+        for (tip, want) in cases {
+            let tip = t(tip);
+            let key = month_key(tip);
+            assert_eq!(key, want, "{tip}");
+            let as_of = month_start(key.0, key.1);
+            assert!(as_of <= tip, "as_of {as_of} after tip {tip}");
+        }
+        assert_eq!(month_start(2025, 2), t("2025-02-01T00:00:00Z"));
+        // The earliest possible tip of an ET month (00:00 EDT on the 1st) is still >= as_of.
+        assert!(month_start(2025, 7) <= t("2025-07-01T04:00:00Z"));
+    }
 }

@@ -1,9 +1,10 @@
 mod support;
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
-use chrono::{DateTime, Duration, NaiveDate, Utc};
-use courtside_domain::{GameId, PlayerId, ScoringSettings, nba_game_date};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
+use courtside_domain::{Game, GameId, PlayerId, ScoringSettings, nba_game_date};
 use courtside_projection::factors::fit_opp_starter;
 use courtside_projection::{
     BacktestReport, Factor, History, ModelParams, backtest, hindsight_outs, project_game,
@@ -92,8 +93,9 @@ fn perfect_baseline_world() {
 
     assert_eq!(r.mode, "hindsight");
     assert_eq!(r.games, 160, "{r:?}");
-    // Every player-game after each player's first `min_games` games is evaluated.
-    assert!(r.player_games > 1200, "{r:?}");
+    // Each of the 16 players plays all 80 of his team's games and is projected (and evaluated)
+    // from his 4th on, once he has `min_games` = 3 played games: 16 × 77.
+    assert_eq!(r.player_games, 16 * 77, "{r:?}");
     assert!(r.mae_model.abs() < 1e-9, "{r:?}");
     assert!(r.mae_baseline.abs() < 1e-9, "{r:?}");
     assert!(r.bias_model.abs() < 1e-9, "{r:?}");
@@ -259,4 +261,153 @@ fn injury_signal_beats_baseline() {
     let usage = ablation(&r, Factor::Usage);
     assert!(usage > r.mae_model, "{r:#?}");
     assert!(r.mae_model.is_finite() && r.bias_model.is_finite());
+}
+
+/// Tiny deterministic PRNG (64-bit LCG, Knuth's constants).
+struct Lcg(u64);
+
+impl Lcg {
+    /// Uniform in `0..n`.
+    fn below(&mut self, n: u16) -> u16 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % u64::from(n)) as u16
+    }
+}
+
+/// Model MAE computed by hand: each game in `games` projected with hindsight OUTs and an
+/// opponent-starter model fitted as of `fit_as_of(game)`. Also returns how many projections
+/// carried an `OppStarterOut` adjustment.
+fn hand_mae(
+    h: &History,
+    games: &[GameId],
+    params: &ModelParams,
+    fit_as_of: impl Fn(&Game) -> DateTime<Utc>,
+) -> (f64, usize) {
+    let (mut sum, mut n, mut fired) = (0.0, 0u32, 0);
+    for &g in games {
+        let game = h.game(g).unwrap();
+        let outs = hindsight_outs(h, game, params);
+        let model = fit_opp_starter(h, fit_as_of(game), params);
+        for p in project_game(h, game, &outs, &model, params) {
+            fired += p
+                .adjustments
+                .iter()
+                .filter(|a| a.factor == Factor::OppStarterOut)
+                .count();
+            let Some(line) = h
+                .game_lines(g)
+                .iter()
+                .find(|pg| pg.player == p.player && pg.played)
+            else {
+                continue;
+            };
+            sum += (p.projected_fp - line.fp).abs();
+            n += 1;
+        }
+    }
+    (sum / f64::from(n), fired)
+}
+
+/// 00:00 UTC on the 1st of the game's ET month.
+fn et_month_start(game: &Game) -> DateTime<Utc> {
+    let d = nba_game_date(game.tip_at);
+    date(d.year(), d.month(), 1)
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_utc()
+}
+
+#[test]
+fn monthly_refit_as_of_and_outs_reuse() {
+    // Proves: each game is projected with the opponent-starter model fitted as of 00:00 UTC on
+    // the 1st of its *ET* month — the backtest's model MAE equals, to the bit, the MAE computed
+    // by hand with exactly those fits, while fitting at each game's tip (later, with more data)
+    // gives a different MAE, so the assertion would catch a later as_of. Every tip is 00:00Z,
+    // i.e. 19:00 ET the day before, so a 1st-of-month UTC tip belongs to the previous ET month
+    // (keying by UTC month would also break the equality). Also proves `outs` is called exactly
+    // once per game across the main run and all ablation passes.
+    //
+    // Four teams (PG, SF, C, all starters) in a round robin, 74 days (2025-01-01 .. 03-15 ET).
+    // Each C sits every 4th day; a C facing a missing C scores +10 FP, so OppStarterOut fires.
+    // FP is noisy, so the fitted effect keeps moving as games accrue.
+    let mut lg = League::new();
+    let mut rng = Lcg(42);
+    let teams: Vec<_> = (0..4).map(|i| lg.team(&format!("T{i}"))).collect();
+    let rosters: Vec<Vec<_>> = teams
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            ["PG", "SF", "C"]
+                .iter()
+                .map(|pos| lg.player(&format!("P{i}-{pos}"), pos, t))
+                .collect()
+        })
+        .collect();
+    let mut order = [0usize, 1, 2, 3];
+    let mut games = Vec::new();
+    for d in 0..74 {
+        for (a, b) in [(order[0], order[3]), (order[1], order[2])] {
+            let (home, away) = if d % 2 == 0 { (a, b) } else { (b, a) };
+            let g = lg.game(teams[home], teams[away], &tip(d));
+            let c_sits = |side: usize| (d as usize + side).is_multiple_of(4);
+            for (side, other) in [(home, away), (away, home)] {
+                for (j, &p) in rosters[side].iter().enumerate() {
+                    if j == 2 && c_sits(side) {
+                        lg.dnp(g, p);
+                        continue;
+                    }
+                    let minutes = 28 + rng.below(7);
+                    let boost = if j == 2 && c_sits(other) { 10 } else { 0 };
+                    lg.line(g, p, minutes, minutes + rng.below(9) + boost);
+                    lg.start(g, p);
+                }
+            }
+            games.push(g);
+        }
+        order[1..].rotate_right(1);
+    }
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+    let (from, to) = (date(2025, 2, 1), date(2025, 3, 15));
+    let in_range: Vec<GameId> = games
+        .iter()
+        .copied()
+        .filter(|&g| (from..=to).contains(&game_date(&h, g)))
+        .collect();
+    assert_eq!(in_range.len(), 2 * (28 + 15));
+    // The boundary case is in range: a 00:00Z tip on Mar 1 is Feb 28 in ET.
+    assert!(in_range.iter().any(|&g| {
+        let game = h.game(g).unwrap();
+        game.tip_at.day() == 1 && game.tip_at.month() == 3 && game_date(&h, g).month() == 2
+    }));
+
+    let calls = Cell::new(0usize);
+    let outs = |g: &Game| {
+        calls.set(calls.get() + 1);
+        hindsight_outs(&h, g, &params)
+    };
+    let r = backtest(&h, from, to, "hindsight", &outs, &params);
+    assert_eq!(r.games as usize, in_range.len(), "{r:?}");
+    assert_eq!(
+        calls.get(),
+        r.games as usize,
+        "outs must be called once per game"
+    );
+
+    let (at_month_start, fired) = hand_mae(&h, &in_range, &params, et_month_start);
+    assert!(fired > 20, "OppStarterOut fired only {fired} times");
+    assert!(
+        (r.mae_model - at_month_start).abs() < 1e-12,
+        "backtest {} vs hand (month-start fits) {at_month_start}",
+        r.mae_model
+    );
+    let (at_tip, _) = hand_mae(&h, &in_range, &params, |g| g.tip_at);
+    assert!(
+        (r.mae_model - at_tip).abs() > 1e-9,
+        "a later as_of must change the MAE: {} vs {at_tip}",
+        r.mae_model
+    );
 }
