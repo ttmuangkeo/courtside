@@ -18,7 +18,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use courtside_domain::{GameId, nba_game_date};
 use courtside_espn::{
-    Archive, Endpoint, EspnClient, parse_injuries, parse_scoreboard, parse_summary,
+    Archive, Endpoint, EspnClient, FetchError, parse_injuries, parse_scoreboard, parse_summary,
 };
 use courtside_store::Store;
 use tokio_util::sync::CancellationToken;
@@ -160,11 +160,33 @@ impl Ingestor {
         Ok(())
     }
 
+    /// Like [`Ingestor::run_job`], but an ESPN 429 is not a failure: the
+    /// shared rate limiter is already paused (see `RateLimiter`), so log it
+    /// and try the same request again; the retry's `acquire` waits out the
+    /// pause. Used by backfill, which should slow down rather than skip days.
+    /// There is no attempt cap: every 429 lengthens the pause (up to 15 min),
+    /// so a long ESPN block costs time, not requests.
+    pub async fn run_job_patiently(&self, ep: &Endpoint) -> Result<()> {
+        loop {
+            match self.run_job(ep).await {
+                Err(e) if is_rate_limited(&e) => tracing::info!(
+                    endpoint = ep.name(),
+                    params = %ep.params(),
+                    "rate limited; retrying after the global pause"
+                ),
+                res => return res,
+            }
+        }
+    }
+
     /// Poll until `shutdown` fires. Every [`TICK`] it asks the pure scheduler
     /// what is due and runs those jobs one by one (the shared rate limiter
     /// spaces the requests). Failures are logged and never stop the loop;
     /// `last` is updated on failure too, so a broken endpoint is retried on
-    /// its normal cadence instead of in a tight loop.
+    /// its normal cadence instead of in a tight loop. The exception is an
+    /// ESPN 429: the shared rate limiter is paused, so every job (this tick's
+    /// remaining ones included) waits it out in `acquire`, and the rate-limited
+    /// endpoint is left "never polled" so it goes first once the pause ends.
     ///
     /// Jobs and the sleep are raced against `shutdown`: one fetch can sit in
     /// retry backoff for minutes and we still want to stop promptly. A job
@@ -186,6 +208,12 @@ impl Ingestor {
                 tokio::select! {
                     () = shutdown.cancelled() => return,
                     res = self.run_job(&ep) => {
+                        if let Err(e) = &res
+                            && is_rate_limited(e)
+                        {
+                            // The limiter already logged the pause; don't mark polled.
+                            continue;
+                        }
                         if let Err(e) = res {
                             tracing::warn!(
                                 endpoint = ep.name(),
@@ -225,4 +253,14 @@ impl Ingestor {
         }
         Ok(due_polls(now, &games, &needs_final_box, last))
     }
+}
+
+/// Whether a job failed because ESPN answered 429 (anywhere in the error chain).
+fn is_rate_limited(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        matches!(
+            c.downcast_ref::<FetchError>(),
+            Some(FetchError::RateLimited { .. })
+        )
+    })
 }
