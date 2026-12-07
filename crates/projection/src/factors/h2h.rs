@@ -1,9 +1,53 @@
-//! Stub: implemented in a later task.
+//! Head-to-head: how has this player scored against this specific opponent?
+//!
+//! # Formula
+//! Over all of the player's played games against `c.opponent` before `as_of` (the whole
+//! history, not a window): `rate_vs = Σ FP / Σ min`, then
+//! `e = shrink(rate_vs / base.rate − 1, n, k_h2h)` with `n` = games vs the opponent, and
+//! `delta_fp = e × base.rate × expected_minutes`. The large `k_h2h` keeps a single outlier game
+//! from moving the projection much.
+//!
+//! Returns `None` with no games vs the opponent or when `base.rate <= 0`.
+//!
+//! # Complexity
+//! O(N) for N games in the player's log (one linear scan).
 
 use super::{Adjustment, Ctx};
+use crate::params::Factor;
+use crate::stats::{ratio, shrink};
 
-#[allow(unused_variables)]
 pub fn h2h(c: &Ctx) -> Option<Adjustment> {
-    // Stub: implemented in Task 4.
-    None
+    let (mut fp, mut min, mut n) = (0.0, 0.0, 0u32);
+    for pg in
+        c.h.player_log(c.player, c.as_of)
+            .iter()
+            .filter(|pg| pg.played && pg.opponent == c.opponent)
+    {
+        fp += pg.fp;
+        min += pg.minutes;
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    let rate_vs = ratio(fp, min)?;
+    let e = shrink(ratio(rate_vs, c.base.rate)? - 1.0, n, c.params.k_h2h);
+    let delta_fp = e * c.base.rate * c.expected_minutes;
+    if !delta_fp.is_finite() {
+        return None;
+    }
+    Some(Adjustment {
+        factor: Factor::HeadToHead,
+        delta_fp,
+        n,
+        reason: format!(
+            "{:+.1}: {:.2} FP/min in {} game{} vs team {} against a {:.2} baseline",
+            delta_fp,
+            rate_vs,
+            n,
+            if n == 1 { "" } else { "s" },
+            c.opponent.0,
+            c.base.rate
+        ),
+    })
 }

@@ -1,9 +1,95 @@
-//! Stub: implemented in a later task.
+//! Pace: do the two teams play faster or slower than the league, giving every player more or
+//! fewer possessions to score in?
+//!
+//! # Formula
+//! Possessions for a team in a game = `Σ (FGA + 0.44·FTA − OREB + TOV)` over *all* of that team's
+//! lines in the game (DNP lines are zeros, so they add nothing). A game with no lines for the
+//! team is skipped.
+//!
+//! - Team pace = recency-weighted mean possessions over the team's last `pace_window` games that
+//!   have lines (`ewma_weights(·, pace_half_life)`, index 0 = most recent); `n` = games used.
+//! - `league_pace` = plain mean possessions over every team-game (two per game) in
+//!   `[as_of - league_window_days, as_of)`.
+//! - `e = shrink((pace_team + pace_opp) / 2 / league_pace − 1, min(n_team, n_opp), k_pace)`.
+//! - `delta_fp = e × base.rate × expected_minutes`.
+//!
+//! Returns `None` when either team has no usable games or `league_pace <= 0`.
+//!
+//! # Complexity
+//! O(P·R + G·R) for P = `pace_window`, G = games in the league window and R = lines per game:
+//! a scan of each team's recent games plus one of the league window.
+
+use chrono::Duration;
+use courtside_domain::{GameId, TeamId};
 
 use super::{Adjustment, Ctx};
+use crate::history::History;
+use crate::params::Factor;
+use crate::stats::{ewma_weights, ratio, shrink};
 
-#[allow(unused_variables)]
+/// Possessions `team` used in `game`, or `None` when the game has no lines for the team.
+fn possessions(h: &History, game: GameId, team: TeamId) -> Option<f64> {
+    let mut any = false;
+    let mut total = 0.0;
+    for pg in h.game_lines(game).iter().filter(|pg| pg.team == team) {
+        any = true;
+        total += pg.fga + 0.44 * pg.fta - pg.oreb + pg.tov;
+    }
+    any.then_some(total)
+}
+
+/// Recency-weighted team pace and the number of games behind it.
+fn team_pace(c: &Ctx, team: TeamId) -> Option<(f64, u32)> {
+    let poss: Vec<f64> =
+        c.h.team_games(team, c.as_of)
+            .iter()
+            .rev()
+            .filter_map(|&g| possessions(c.h, g, team))
+            .take(c.params.pace_window)
+            .collect();
+    let w = ewma_weights(poss.len(), c.params.pace_half_life);
+    let num: f64 = poss.iter().zip(&w).map(|(p, w)| p * w).sum();
+    let pace = ratio(num, w.iter().sum())?;
+    Some((pace, poss.len() as u32))
+}
+
 pub fn pace(c: &Ctx) -> Option<Adjustment> {
-    // Stub: implemented in Task 4.
-    None
+    let (p_team, n_team) = team_pace(c, c.team)?;
+    let (p_opp, n_opp) = team_pace(c, c.opponent)?;
+
+    let from = c.as_of - Duration::days(c.params.league_window_days);
+    let (mut total, mut count) = (0.0, 0u32);
+    for &g in c.h.games_in(from, c.as_of) {
+        let Some(game) = c.h.game(g) else { continue };
+        for t in [game.home, game.away] {
+            if let Some(p) = possessions(c.h, g, t) {
+                total += p;
+                count += 1;
+            }
+        }
+    }
+    let league_pace = ratio(total, f64::from(count))?;
+    let matchup = (p_team + p_opp) / 2.0;
+
+    let n = n_team.min(n_opp);
+    let e = shrink(ratio(matchup, league_pace)? - 1.0, n, c.params.k_pace);
+    let delta_fp = e * c.base.rate * c.expected_minutes;
+    if !delta_fp.is_finite() {
+        return None;
+    }
+    Some(Adjustment {
+        factor: Factor::Pace,
+        delta_fp,
+        n,
+        reason: format!(
+            "{:+.1}: teams {} and {} average {:.1} possessions vs {:.1} league ({:+.0}% pace, last {} games)",
+            delta_fp,
+            c.team.0,
+            c.opponent.0,
+            matchup,
+            league_pace,
+            (matchup / league_pace - 1.0) * 100.0,
+            n
+        ),
+    })
 }
