@@ -48,7 +48,9 @@ impl Ingestor {
     /// Fetch `ep`, archive the raw body, record it, then parse it into the store.
     ///
     /// A parse (or store) failure is returned as `Err`, but the raw response is
-    /// already archived and recorded by then, so nothing is lost.
+    /// already archived and recorded by then, so nothing is lost. (Only a
+    /// cancel or DB failure between archiving and recording leaves an orphan
+    /// file that replay cannot see.)
     pub async fn run_job(&self, ep: &Endpoint) -> Result<()> {
         let fetched = self
             .client
@@ -142,8 +144,13 @@ impl Ingestor {
                         .upsert_starters(data.game, &data.starters, fetched_at, STARTER_SOURCE)
                         .await?;
                 }
-                // A per-game list is partial: it never clears anyone.
-                if !data.injuries.is_empty() {
+                // A per-game list is partial: it never clears anyone. And only a
+                // game that is still live is news: the 5-minute league feed is
+                // the source of truth for current status, while a final game's
+                // list is history. Backfill fetches thousands of old final
+                // summaries "now", and stamping their game-time statuses with
+                // the fetch time would present them as current.
+                if !data.status.is_final() && !data.injuries.is_empty() {
                     self.store
                         .apply_injuries(&data.injuries, fetched_at, false)
                         .await?;
@@ -161,8 +168,10 @@ impl Ingestor {
     ///
     /// Jobs and the sleep are raced against `shutdown`: one fetch can sit in
     /// retry backoff for minutes and we still want to stop promptly. A job
-    /// cut off mid-way is safe: the archive file is content-addressed and
-    /// anything recorded but unparsed can be replayed.
+    /// cut off is nearly always safe: a response is only lost if shutdown
+    /// lands in the millisecond window between `archive.store` and
+    /// `record_raw` (the file exists but has no `raw_responses` row, so replay
+    /// cannot see it). Anything recorded but unparsed can be replayed.
     pub async fn run_forever(self: Arc<Self>, shutdown: CancellationToken) {
         let mut last: HashMap<Endpoint, DateTime<Utc>> = HashMap::new();
         loop {

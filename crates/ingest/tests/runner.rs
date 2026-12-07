@@ -109,6 +109,13 @@ async fn summary_job_ingests_box_and_starters(pool: PgPool) {
     assert_eq!(status, "STATUS_FINAL");
     assert_eq!(raw_count(&pool, "summary").await, 1);
     assert_eq!(files_under(&root.path().join("summary")).len(), 1);
+    // A final game's per-game injury list is history, not news: it must not
+    // be stamped with the fetch time as a current status.
+    let injuries: i64 = sqlx::query_scalar("SELECT count(*) FROM injury_snapshots")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(injuries, 0);
     assert!(
         Store::from_pool(pool)
             .has_final_box(GameId(GAME))
