@@ -66,6 +66,35 @@ impl Store {
         Ok(rows)
     }
 
+    /// True when every table that replay rebuilds is empty. `raw_responses` is
+    /// deliberately not part of the check: it is the input, not a derived table.
+    pub async fn derived_tables_empty(&self) -> Result<bool> {
+        let populated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM teams)
+                 OR EXISTS (SELECT 1 FROM venues)
+                 OR EXISTS (SELECT 1 FROM players)
+                 OR EXISTS (SELECT 1 FROM games)
+                 OR EXISTS (SELECT 1 FROM box_score_lines)
+                 OR EXISTS (SELECT 1 FROM injury_snapshots)
+                 OR EXISTS (SELECT 1 FROM lineups)",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(!populated)
+    }
+
+    /// Empty every table derived from raw responses, in one transaction, so a
+    /// replay can rebuild them from scratch. Never touches `raw_responses`.
+    /// (Plain `sqlx::query`: `TRUNCATE` has nothing for the macro to check.)
+    pub async fn truncate_derived(&self) -> Result<()> {
+        sqlx::query(
+            "TRUNCATE teams, venues, players, games, box_score_lines, injury_snapshots, lineups CASCADE",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Latest `fetched_at` per endpoint.
     pub async fn last_fetch_by_endpoint(&self) -> Result<Vec<(String, DateTime<Utc>)>> {
         let rows = sqlx::query!(

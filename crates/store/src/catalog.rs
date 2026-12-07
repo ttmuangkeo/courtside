@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use courtside_domain::{
     Game, GameId, GameStatus, Player, PlayerId, Team, TeamId, Venue, VenueId, nba_game_date,
 };
@@ -189,6 +189,30 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// Record that the game's final box score was captured at `at`. Keeps the
+    /// first value; a no-op if the game row does not exist.
+    pub async fn mark_final_box(&self, game: GameId, at: DateTime<Utc>) -> Result<()> {
+        sqlx::query!(
+            "UPDATE games SET final_box_at = $2 WHERE id = $1 AND final_box_at IS NULL",
+            game.0,
+            at
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether the final box score has been captured (false if no such game).
+    pub async fn has_final_box(&self, game: GameId) -> Result<bool> {
+        let captured = sqlx::query_scalar!(
+            r#"SELECT final_box_at IS NOT NULL AS "captured!" FROM games WHERE id = $1"#,
+            game.0
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(captured.unwrap_or(false))
     }
 
     /// Games whose Eastern-time NBA date is `date`, ordered by tip time.

@@ -5,8 +5,26 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+name = "courtside"
+path = "src/lib.rs"
+
+[[bin]]
+name = "courtside"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
 courtside-api.workspace = true
+courtside-espn.workspace = true
+courtside-ingest.workspace = true
+courtside-store.workspace = true
+axum.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE games SET final_box_at = $2 WHERE id = $1 AND final_box_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ef2d21d552c40c7c743648c8ce5b27c4a5e062dbec2ea2b1bad3cb60b08ae741"
+}
