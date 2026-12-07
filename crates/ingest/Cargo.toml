@@ -1,0 +1,14 @@
+[package]
+name = "courtside-ingest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+courtside-domain.workspace = true
+courtside-espn.workspace = true
+courtside-store.workspace = true
+
+[lints]
+workspace = true
