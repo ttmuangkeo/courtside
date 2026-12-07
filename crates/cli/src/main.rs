@@ -39,8 +39,14 @@ enum Command {
         to: NaiveDate,
     },
     /// Re-ingest every archived response into the database without calling
-    /// ESPN (rebuilds tables after a parser fix or schema drift).
-    Replay,
+    /// ESPN (rebuilds tables after a parser fix or schema drift). Refuses to
+    /// run against a populated database unless `--rebuild` is given.
+    Replay {
+        /// Truncate the derived tables first (never raw_responses). Stop the
+        /// service before using this: injury history is order-sensitive.
+        #[arg(long)]
+        rebuild: bool,
+    },
 }
 
 #[tokio::main]
@@ -62,19 +68,32 @@ async fn main() -> Result<()> {
     let archive = Archive::new(cfg.archive_dir.clone());
     let ingestor = Ingestor::new(client, Archive::new(cfg.archive_dir.clone()), store.clone());
 
+    // Exit codes: 0 clean, 1 fatal error (anyhow), 2 finished but some work
+    // failed, so a script or operator does not mistake a partial run for clean.
     match cli.command {
         Command::Backfill { from, to } => {
             let r = backfill(&ingestor, &store, from, to).await?;
             tracing::info!(?r, "backfill finished");
             println!(
-                "backfill {from}..={to}: {} days, {} summaries fetched, {} skipped, {} failed days",
-                r.days, r.summaries_fetched, r.summaries_skipped, r.failed_days
+                "backfill {from}..={to}: {} days attempted, {} summaries fetched, {} skipped, {} failed days, {} failed summaries",
+                r.days, r.summaries_fetched, r.summaries_skipped, r.failed_days, r.failed_summaries
             );
+            let failures = r.failed_days + r.failed_summaries;
+            if failures > 0 {
+                println!(
+                    "{failures} failures - re-run the same command to resume; finished days are skipped"
+                );
+                std::process::exit(2);
+            }
         }
-        Command::Replay => {
-            let r = replay(&ingestor, &store, &archive).await?;
+        Command::Replay { rebuild } => {
+            let r = replay(&ingestor, &store, &archive, rebuild).await?;
             tracing::info!(?r, "replay finished");
             println!("replay: {} rows, {} failed", r.rows, r.failed);
+            if r.failed > 0 {
+                println!("{} failures - see the warnings above", r.failed);
+                std::process::exit(2);
+            }
         }
     }
     Ok(())

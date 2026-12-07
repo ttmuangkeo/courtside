@@ -6,7 +6,8 @@ Design spec: [docs/superpowers/specs/2026-12-06-courtside-design.md](docs/superp
 
 ## Local dev
 
-Tests need Postgres 18. Start one in Docker, migrate, and run the suite:
+Tests need Postgres 18. The `sqlx migrate` / `cargo sqlx` commands below need
+`cargo install sqlx-cli`. Start Postgres in Docker, migrate, and run the suite:
 
 ```sh
 docker run -d --name courtside-pg -e POSTGRES_USER=courtside -e POSTGRES_PASSWORD=change-me \
@@ -14,7 +15,7 @@ docker run -d --name courtside-pg -e POSTGRES_USER=courtside -e POSTGRES_PASSWOR
 export DATABASE_URL=postgres://courtside:change-me@localhost:5432/courtside
 sqlx migrate run --source crates/store/migrations
 cargo test
-# after changing any sqlx query! macro, refresh the offline metadata and commit .sqlx/:
+# only after changing a sqlx query! macro, refresh the offline metadata and commit .sqlx/:
 cargo sqlx prepare --workspace
 ```
 
@@ -27,12 +28,30 @@ curl localhost:8080/healthz   # ok
 curl localhost:8080/status    # per-poller state
 ```
 
-Backfill a date range and replay archived responses (inside the running container):
+Backfill a date range (inside the running container):
 
 ```sh
 docker compose exec app courtside-cli backfill --from 2026-12-01 --to 2026-12-05
-docker compose exec app courtside-cli replay
 ```
+
+Replay rebuilds every derived table from the raw archive. Injury history is
+append-only and order-sensitive, so replaying into a live database would corrupt
+it; stop the service and rebuild:
+
+```sh
+docker compose stop app && docker compose run --rm --entrypoint courtside-cli app replay --rebuild && docker compose start app
+```
+
+Operating notes for `courtside-cli`:
+
+- Run at most one `courtside-cli` at a time beside the service. Each process has
+  its own rate limiter; the CLI spaces requests 2 s apart so service + CLI stays
+  polite to ESPN.
+- A backfill started with `docker compose exec -d app ...` dies when the app
+  container restarts (e.g. a deploy). Re-run the same command to resume;
+  finished days are skipped.
+- Exit status: 0 clean, 1 fatal error, 2 finished with failed days/summaries or
+  replay rows (re-run to retry).
 
 Checks (same as CI):
 
