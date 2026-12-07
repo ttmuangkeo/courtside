@@ -48,7 +48,7 @@ fn scoreboard_parses_all_events() {
 #[test]
 fn injuries_parse() {
     let data = parse_injuries(INJURIES).unwrap();
-    assert!(data.reports.len() > 50);
+    assert_eq!(data.reports.len(), 92);
     assert!(data.reports.iter().all(|r| r.player.0 > 0));
     assert!(data.reports.iter().any(|r| r.status == InjuryStatus::Out));
     assert!(data.reports.iter().all(|r| r.team.is_some()));
@@ -162,7 +162,73 @@ fn summary_scheduled_has_no_lines() {
     let data = parse_summary(SUMMARY_SCHEDULED).unwrap();
     assert_eq!(data.status, GameStatus::Scheduled);
     assert!(data.lines.is_empty());
+    assert!(data.starters.is_empty());
     assert!(data.venue.is_some());
+    let mut ids: Vec<_> = data.teams.iter().map(|t| t.id).collect();
+    ids.sort();
+    assert_eq!(ids, vec![TeamId(1), TeamId(2)]);
+    assert!(data.teams.iter().any(|t| t.abbreviation == "BOS"));
+}
+
+#[test]
+fn summary_final_injuries() {
+    let data = parse_summary(SUMMARY_FINAL).unwrap();
+    assert_eq!(data.injuries.len(), 4);
+    let teams: Vec<_> = data.injuries.iter().map(|r| r.team).collect();
+    assert_eq!(
+        teams,
+        vec![
+            Some(TeamId(7)),
+            Some(TeamId(7)),
+            Some(TeamId(23)),
+            Some(TeamId(23))
+        ]
+    );
+    let murray = data
+        .injuries
+        .iter()
+        .find(|r| r.player == PlayerId(3936299))
+        .unwrap();
+    assert_eq!(murray.status, InjuryStatus::DayToDay);
+    assert!(data.injuries.iter().all(|r| r.comment.is_none()));
+}
+
+#[test]
+fn summary_final_starters() {
+    let data = parse_summary(SUMMARY_FINAL).unwrap();
+    assert_eq!(data.starters.len(), 10);
+    for team in [7, 23] {
+        assert_eq!(
+            data.starters
+                .iter()
+                .filter(|(t, _)| *t == TeamId(team))
+                .count(),
+            5
+        );
+    }
+    let mut from_starters = data.starters.clone();
+    let mut from_lines: Vec<_> = data
+        .lines
+        .iter()
+        .filter(|l| l.started)
+        .map(|l| (l.team, l.player))
+        .collect();
+    from_starters.sort();
+    from_lines.sort();
+    assert_eq!(from_starters, from_lines);
+}
+
+#[test]
+fn summary_starter_without_stats_still_listed() {
+    let body =
+        br#"{"header":{"id":"5","competitions":[{"status":{"type":{"name":"STATUS_IN_PROGRESS"}}}]},
+      "boxscore":{"players":[{"team":{"id":"7","abbreviation":"DEN","displayName":"Denver Nuggets"},
+       "statistics":[{"labels":["MIN","PTS","FG","3PT","FT","REB","AST","TO","STL","BLK","OREB","DREB","PF","+/-"],"athletes":[
+        {"athlete":{"id":"1","displayName":"Early Starter"},"starter":true,"stats":[]},
+        {"athlete":{"id":"2","displayName":"Bench"},"starter":false,"stats":[]}]}]}]}}"#;
+    let data = parse_summary(body).unwrap();
+    assert!(data.lines.is_empty());
+    assert_eq!(data.starters, vec![(TeamId(7), PlayerId(1))]);
 }
 
 #[test]

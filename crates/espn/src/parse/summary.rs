@@ -15,7 +15,14 @@ pub struct SummaryData {
     pub players: Vec<Player>,
     /// Empty for games that have not started (no `boxscore.players`).
     pub lines: Vec<BoxScoreLine>,
+    /// ESPN's summary has no `shortComment`, so `comment` is always `None` here;
+    /// consumers must treat it as "unknown", not "cleared", and must not let it
+    /// overwrite a comment from the league injuries feed.
     pub injuries: Vec<InjuryReport>,
+    /// Every athlete with `starter == true`, regardless of whether stats parsed,
+    /// because ESPN may publish starter flags before stats exist (pre-tip / early
+    /// game), and confirmed starters are the time-critical signal.
+    pub starters: Vec<(TeamId, PlayerId)>,
 }
 
 pub fn parse_summary(body: &[u8]) -> Result<SummaryData, ParseError> {
@@ -44,7 +51,15 @@ pub fn parse_summary(body: &[u8]) -> Result<SummaryData, ParseError> {
         players: vec![],
         lines: vec![],
         injuries: vec![],
+        starters: vec![],
     };
+
+    for competitor in array_at(header, "/competitions/0/competitors") {
+        match competitor.get("team").and_then(team_from) {
+            Some(team) => push_unique(&mut data.teams, team, |t| t.id),
+            None => tracing::warn!("skipping header competitor without a usable team"),
+        }
+    }
 
     for team_box in array_at(&root, "/boxscore/players") {
         let Some(team) = team_box.get("team").and_then(team_from) else {
@@ -63,6 +78,13 @@ pub fn parse_summary(body: &[u8]) -> Result<SummaryData, ParseError> {
             .map(|a| a.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         for entry in array_at(group, "/athletes") {
+            let is_starter = entry.get("starter").and_then(Value::as_bool) == Some(true);
+            if let (true, Some(pid)) = (
+                is_starter,
+                entry.pointer("/athlete/id").and_then(id_of).map(PlayerId),
+            ) {
+                push_unique(&mut data.starters, (team_id, pid), |s| *s);
+            }
             match parse_athlete(entry, game, team_id, &labels) {
                 Ok(Some((line, player))) => {
                     data.lines.push(line);
