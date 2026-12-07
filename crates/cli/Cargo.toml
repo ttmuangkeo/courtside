@@ -6,7 +6,15 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-courtside-api.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+courtside.workspace = true
+courtside-espn.workspace = true
+courtside-ingest.workspace = true
+courtside-store.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

@@ -1,12 +1,25 @@
-//! Service configuration. Lives in the library (not `main.rs`) so the CLI
-//! can reuse it.
+//! Shared by the service binary and `courtside-cli`: configuration and
+//! logging setup live here (not in `main.rs`) so both read the same env vars.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use courtside_espn::DEFAULT_SITE_BASE;
+use tracing_subscriber::EnvFilter;
 use url::Url;
+
+/// Install the global tracing subscriber: `RUST_LOG` filter (default `info`),
+/// JSON lines when `LOG_FORMAT=json`.
+pub fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    if std::env::var("LOG_FORMAT").as_deref() == Ok("json") {
+        builder.json().init();
+    } else {
+        builder.init();
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Config {

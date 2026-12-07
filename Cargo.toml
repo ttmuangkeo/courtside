@@ -15,6 +15,7 @@ courtside-espn = { path = "crates/espn" }
 courtside-store = { path = "crates/store" }
 courtside-ingest = { path = "crates/ingest" }
 courtside-api = { path = "crates/api" }
+courtside = { path = "crates/app" }
 
 # External
 anyhow = "1.0.105"

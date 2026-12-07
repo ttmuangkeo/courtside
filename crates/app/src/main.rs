@@ -10,17 +10,6 @@ use courtside_espn::{Archive, EspnClient, RateLimiter};
 use courtside_ingest::Ingestor;
 use courtside_store::Store;
 use tokio_util::sync::CancellationToken;
-use tracing_subscriber::EnvFilter;
-
-fn init_logging() {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    let builder = tracing_subscriber::fmt().with_env_filter(filter);
-    if std::env::var("LOG_FORMAT").as_deref() == Ok("json") {
-        builder.json().init();
-    } else {
-        builder.init();
-    }
-}
 
 /// Resolves on SIGINT (dev ctrl-c) or SIGTERM (container stop).
 async fn shutdown_signal() {
@@ -34,7 +23,7 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    init_logging();
+    courtside::init_tracing();
     let cfg = Config::from_env()?;
 
     let store = Store::connect(&cfg.database_url)
