@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH incoming AS (\n                 SELECT * FROM UNNEST($1::bigint[], $2::bigint[], $3::text[], $4::text[])\n                     AS i(player_id, team_id, status, comment)\n             ), latest AS (\n                 SELECT DISTINCT ON (player_id) player_id, status, comment\n                 FROM injury_snapshots\n                 WHERE player_id = ANY($1)\n                 ORDER BY player_id, observed_at DESC, id DESC\n             )\n             INSERT INTO injury_snapshots (player_id, team_id, status, comment, observed_at)\n             SELECT i.player_id, i.team_id, i.status, COALESCE(i.comment, l.comment), $5\n             FROM incoming i\n             LEFT JOIN latest l ON l.player_id = i.player_id\n             WHERE l.player_id IS NULL\n                OR l.status IS DISTINCT FROM i.status\n                OR (i.comment IS NOT NULL AND l.comment IS DISTINCT FROM i.comment)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3dae59085a2b2b1fcc4120d81a56c301742202b0dde5854f6fac974db5e8be34"
+}

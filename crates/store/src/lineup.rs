@@ -18,8 +18,13 @@ impl Store {
     ) -> Result<()> {
         // Same observation time for the whole slice, so a repeated player is
         // identical either way; dedupe only to satisfy ON CONFLICT.
-        let mut seen = std::collections::HashSet::new();
-        let starters: Vec<_> = starters.iter().filter(|(_, p)| seen.insert(*p)).collect();
+        // First occurrence wins; BTreeMap keeps the rows sorted by player id so
+        // concurrent upserts lock rows in a consistent order (no deadlocks).
+        let mut by_player = std::collections::BTreeMap::new();
+        for (team, player) in starters {
+            by_player.entry(*player).or_insert(*team);
+        }
+        let starters: Vec<_> = by_player.into_iter().map(|(p, t)| (t, p)).collect();
         let teams: Vec<i64> = starters.iter().map(|(t, _)| t.0).collect();
         let players: Vec<i64> = starters.iter().map(|(_, p)| p.0).collect();
         sqlx::query!(

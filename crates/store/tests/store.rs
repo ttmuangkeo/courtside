@@ -155,6 +155,130 @@ fn stat(pts: u16) -> StatLine {
 }
 
 #[sqlx::test(migrations = "./migrations")]
+async fn per_game_list_without_comment_is_not_a_change(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    let league = report(10, InjuryStatus::Out, Some("ankle"));
+    let per_game = report(10, InjuryStatus::Out, None);
+    let apply = |r: InjuryReport, at: &str, full: bool| {
+        let store = store.clone();
+        let at = t(at);
+        async move { store.apply_injuries(&[r], at, full).await.unwrap() }
+    };
+    assert_eq!(apply(league.clone(), "2026-12-06T10:00:00Z", true).await, 1);
+    assert_eq!(apply(per_game, "2026-12-06T11:00:00Z", false).await, 0);
+    assert_eq!(apply(league, "2026-12-06T12:00:00Z", true).await, 0);
+    // Status change with no comment: appended, comment carried forward.
+    let q = report(10, InjuryStatus::Questionable, None);
+    assert_eq!(apply(q, "2026-12-06T13:00:00Z", false).await, 1);
+    let (status, comment): (String, Option<String>) = sqlx::query_as(
+        "SELECT status, comment FROM injury_snapshots WHERE player_id = 10 ORDER BY observed_at DESC, id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "Questionable");
+    assert_eq!(comment.as_deref(), Some("ankle"));
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn upserts_tolerate_duplicate_keys_in_batch(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    // Players: repeated key; Some then None must keep the Some, name = last.
+    let p = |name: &str, pos, team| Player {
+        id: PlayerId(10),
+        name: name.into(),
+        position: pos,
+        team,
+    };
+    store
+        .upsert_players(&[
+            p("Old", Some(Position::PG), Some(TeamId(1))),
+            p("New", None, None),
+        ])
+        .await
+        .unwrap();
+    let (name, pos, team): (String, Option<String>, Option<i64>) =
+        sqlx::query_as("SELECT name, position, team_id FROM players WHERE id = 10")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        (name.as_str(), pos.as_deref(), team),
+        ("New", Some("PG"), Some(1))
+    );
+
+    // Venues: a None city must not erase a known one.
+    let v = |city: Option<&str>| Venue {
+        id: VenueId(5),
+        name: "Arena".into(),
+        city: city.map(str::to_string),
+    };
+    store
+        .upsert_venues(&[v(Some("Boston")), v(None)])
+        .await
+        .unwrap();
+    store.upsert_venues(&[v(None)]).await.unwrap();
+    let city: Option<String> = sqlx::query_scalar("SELECT city FROM venues WHERE id = 5")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(city.as_deref(), Some("Boston"));
+
+    let team = |id: i64| Team {
+        id: TeamId(id),
+        abbreviation: format!("T{id}"),
+        name: format!("Team {id}"),
+    };
+    store
+        .upsert_teams(&[team(1), team(2), team(1)])
+        .await
+        .unwrap();
+
+    // Games: repeated key, then a None venue must not erase the known venue.
+    let g = |venue, status| Game {
+        id: GameId(100),
+        tip_at: t("2026-12-07T02:00:00Z"),
+        home: TeamId(1),
+        away: TeamId(2),
+        venue,
+        status,
+    };
+    store
+        .upsert_games(&[
+            g(Some(VenueId(5)), GameStatus::Scheduled),
+            g(Some(VenueId(5)), GameStatus::InProgress),
+        ])
+        .await
+        .unwrap();
+    store
+        .upsert_games(&[g(None, GameStatus::Final)])
+        .await
+        .unwrap();
+    let (venue, status): (Option<i64>, String) =
+        sqlx::query_as("SELECT venue_id, status FROM games WHERE id = 100")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((venue, status.as_str()), (Some(5), "STATUS_FINAL"));
+
+    // Box lines: repeated key, last wins, one row.
+    let line = |pts| BoxScoreLine {
+        game: GameId(1),
+        player: PlayerId(10),
+        team: TeamId(1),
+        started: true,
+        dnp: None,
+        stats: Some(stat(pts)),
+    };
+    store.upsert_box_lines(&[line(5), line(9)]).await.unwrap();
+    let pts: Vec<i16> = sqlx::query_scalar("SELECT pts FROM box_score_lines")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(pts, vec![9]);
+}
+
+#[sqlx::test(migrations = "./migrations")]
 async fn box_lines_upsert_idempotent(pool: PgPool) {
     let store = Store::from_pool(pool.clone());
     let lines = vec![
@@ -182,13 +306,55 @@ async fn box_lines_upsert_idempotent(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(n, 2);
-    let (dnp, pts): (Option<String>, Option<i16>) =
-        sqlx::query_as("SELECT dnp, pts FROM box_score_lines WHERE player_id = 11")
+    // Non-DNP row: every stat column round-trips (a swapped parallel array
+    // would show up here because each field has a distinct value).
+    let written = stat(20);
+    let row: Vec<Option<i16>> = sqlx::query_scalar(
+        "SELECT unnest(ARRAY[minutes, pts, fgm, fga, tpm, tpa, ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, pf, plus_minus])
+         FROM box_score_lines WHERE player_id = 10",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let expect: Vec<Option<i16>> = [
+        written.minutes,
+        written.pts,
+        written.fgm,
+        written.fga,
+        written.tpm,
+        written.tpa,
+        written.ftm,
+        written.fta,
+        written.oreb,
+        written.dreb,
+        written.reb,
+        written.ast,
+        written.stl,
+        written.blk,
+        written.tov,
+        written.pf,
+    ]
+    .iter()
+    .map(|v| Some(*v as i16))
+    .chain([Some(written.plus_minus)])
+    .collect();
+    assert_eq!(row, expect);
+
+    // DNP row: reason kept, every stat column NULL.
+    let dnp: Option<String> =
+        sqlx::query_scalar("SELECT dnp FROM box_score_lines WHERE player_id = 11")
             .fetch_one(&pool)
             .await
             .unwrap();
     assert_eq!(dnp.as_deref(), Some("COACH'S DECISION"));
-    assert_eq!(pts, None);
+    let nulls: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM box_score_lines, unnest(ARRAY[minutes, pts, fgm, fga, tpm, tpa, ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, pf, plus_minus]) AS v
+         WHERE player_id = 11 AND v IS NOT NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(nulls, 0);
     assert!(store.has_box_lines(GameId(1)).await.unwrap());
     assert!(!store.has_box_lines(GameId(2)).await.unwrap());
 }
