@@ -510,3 +510,58 @@ async fn raw_page_keyset_follows_fetched_at(pool: PgPool) {
         vec![("scoreboard".to_string(), t("2026-12-06T12:00:00Z"))]
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn final_box_marker_keeps_first_and_needs_a_game(pool: PgPool) {
+    let store = Store::from_pool(pool.clone());
+    // No row: false, and marking is a silent no-op.
+    assert!(!store.has_final_box(GameId(100)).await.unwrap());
+    store
+        .mark_final_box(GameId(100), t("2026-12-07T04:00:00Z"))
+        .await
+        .unwrap();
+    assert!(!store.has_final_box(GameId(100)).await.unwrap());
+
+    store
+        .upsert_teams(&[
+            Team {
+                id: TeamId(1),
+                abbreviation: "AAA".into(),
+                name: "A".into(),
+            },
+            Team {
+                id: TeamId(2),
+                abbreviation: "BBB".into(),
+                name: "B".into(),
+            },
+        ])
+        .await
+        .unwrap();
+    store
+        .upsert_games(&[Game {
+            id: GameId(100),
+            tip_at: t("2026-12-07T02:00:00Z"),
+            home: TeamId(1),
+            away: TeamId(2),
+            venue: None,
+            status: GameStatus::Final,
+        }])
+        .await
+        .unwrap();
+    assert!(!store.has_final_box(GameId(100)).await.unwrap());
+    store
+        .mark_final_box(GameId(100), t("2026-12-07T04:00:00Z"))
+        .await
+        .unwrap();
+    store
+        .mark_final_box(GameId(100), t("2026-12-07T05:00:00Z"))
+        .await
+        .unwrap();
+    assert!(store.has_final_box(GameId(100)).await.unwrap());
+    // First capture time is kept.
+    let at: DateTime<Utc> = sqlx::query_scalar("SELECT final_box_at FROM games WHERE id = 100")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(at, t("2026-12-07T04:00:00Z"));
+}
