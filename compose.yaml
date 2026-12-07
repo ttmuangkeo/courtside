@@ -5,10 +5,15 @@ services:
     environment:
       POSTGRES_USER: courtside
       POSTGRES_DB: courtside
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     volumes:
       # Postgres 18 images keep data in a versioned subdir, so mount the parent.
       - pgdata:/var/lib/postgresql
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U courtside -d courtside"]
       interval: 5s
@@ -23,12 +28,17 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://courtside:${POSTGRES_PASSWORD}@db:5432/courtside
+      DATABASE_URL: postgres://courtside:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/courtside
       LOG_FORMAT: json
     volumes:
       - archive:/data/archive
     ports:
       - "127.0.0.1:8080:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   pgdata:

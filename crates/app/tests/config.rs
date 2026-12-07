@@ -43,3 +43,11 @@ fn bad_site_base_is_an_error() {
         );
     }
 }
+
+#[test]
+fn debug_output_redacts_the_database_password() {
+    let c = cfg(&[("DATABASE_URL", "postgres://u:hunter2@db/x")]).unwrap();
+    let shown = format!("{c:?}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert!(shown.contains("<redacted>"));
+}

@@ -21,12 +21,25 @@ pub fn init_tracing() {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     pub database_url: String,
     pub archive_dir: PathBuf,
     pub bind_addr: SocketAddr,
     pub espn_site_base: Url,
+}
+
+/// Manual `Debug` so `{:?}` (or a `tracing` field) can never leak the
+/// password embedded in `database_url`.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("database_url", &"<redacted>")
+            .field("archive_dir", &self.archive_dir)
+            .field("bind_addr", &self.bind_addr)
+            .field("espn_site_base", &self.espn_site_base)
+            .finish()
+    }
 }
 
 impl Config {

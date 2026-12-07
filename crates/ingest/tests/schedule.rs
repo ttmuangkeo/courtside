@@ -115,12 +115,19 @@ fn yesterday_scoreboard_dropped_once_all_yesterday_games_settled() {
         game(1, "2026-12-07T03:00:00Z", GameStatus::Final),
         game(2, "2026-12-07T01:00:00Z", GameStatus::Postponed),
     ];
-    let polls = due("2026-12-07T05:30:00Z", &g, &[], &[]);
+    // Already polled once (a never-polled yesterday is due on cold start).
+    let last = [(
+        Endpoint::Scoreboard {
+            date: d(2026, 12, 6),
+        },
+        "2026-12-07T00:00:00Z",
+    )];
+    let polls = due("2026-12-07T05:30:00Z", &g, &[], &last);
     assert!(!polls.contains(&Endpoint::Scoreboard {
         date: d(2026, 12, 6)
     }));
     // With no yesterday games at all it is not polled either.
-    let polls = due("2026-12-07T05:30:00Z", &[], &[], &[]);
+    let polls = due("2026-12-07T05:30:00Z", &[], &[], &last);
     assert!(!polls.contains(&Endpoint::Scoreboard {
         date: d(2026, 12, 6)
     }));
@@ -148,4 +155,18 @@ fn injuries_fast_when_a_game_is_pending() {
     assert!(due("2026-12-07T00:00:00Z", &g, &[], &last).contains(&Endpoint::Injuries));
     let last = [(Endpoint::Injuries, "2026-12-06T23:56:00Z")];
     assert!(!due("2026-12-07T00:00:00Z", &g, &[], &last).contains(&Endpoint::Injuries));
+}
+
+#[test]
+fn cold_start_polls_yesterday_scoreboard_even_with_no_stored_games() {
+    // 05:30 UTC Dec 7 = 00:30 ET Dec 7: yesterday is Dec 6, whose late games
+    // an empty DB cannot know about yet.
+    let now = "2026-12-07T05:30:00Z";
+    let yesterday = Endpoint::Scoreboard {
+        date: d(2026, 12, 6),
+    };
+    assert!(due(now, &[], &[], &[]).contains(&yesterday));
+    // Once polled, an empty/settled yesterday is left alone.
+    let last = [(yesterday.clone(), "2026-12-07T05:29:00Z")];
+    assert!(!due(now, &[], &[], &last).contains(&yesterday));
 }

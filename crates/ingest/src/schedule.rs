@@ -48,13 +48,17 @@ pub fn due_polls(
         polls.push(today_sb);
     }
     // A late game keeps going after midnight ET; keep refreshing its day's
-    // scoreboard until every game from that day has settled.
+    // scoreboard until every game from that day has settled. A never-polled
+    // yesterday is also due: on a cold start just after midnight ET the DB
+    // may not know yesterday's late games yet, so discover them once.
     let yesterday_open = games
         .iter()
         .filter(|g| nba_game_date(g.tip_at) == yesterday)
         .any(|g| unsettled(&g));
     let yesterday_sb = Endpoint::Scoreboard { date: yesterday };
-    if yesterday_open && is_due(&yesterday_sb, SCOREBOARD_EVERY) {
+    if (yesterday_open || !last.contains_key(&yesterday_sb))
+        && is_due(&yesterday_sb, SCOREBOARD_EVERY)
+    {
         polls.push(yesterday_sb);
     }
 
