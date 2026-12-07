@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Internal crates (direction: domain <- espn, store <- ingest <- api <- app, cli)
+courtside-domain = { path = "crates/domain" }
+courtside-espn = { path = "crates/espn" }
+courtside-store = { path = "crates/store" }
+courtside-ingest = { path = "crates/ingest" }
+courtside-api = { path = "crates/api" }
+
+# External
+anyhow = "1.0.105"
+axum = "0.8.9"
+bytes = "1.12.2"
+chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = { version = "0.10.4", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+flate2 = "1.1.11"
+hex = "0.4.3"
+rand = "0.10.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
+sha2 = "0.11.3"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "macros", "migrate", "chrono", "json"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-util = "0.7.20"
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+url = { version = "2.5.9", features = ["serde"] }
+
+# Dev / test
+tempfile = "3.27.0"
+wiremock = "0.6.5"
+
+# Skeleton-only: deps are declared ahead of use and wired before code exists.
+# Remove these allows once the crates use their dependencies.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+unused_workspace_dependencies = "allow"
