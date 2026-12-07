@@ -42,6 +42,14 @@ it; stop the service and rebuild:
 docker compose stop app && docker compose run --rm --entrypoint courtside-cli app replay --rebuild && docker compose start app
 ```
 
+Project a date's games, or backtest the model over a range (both read-only;
+`--mode` is `hindsight` or `asof`, `--json` prints/writes JSON):
+
+```sh
+docker compose exec app courtside-cli project --date 2026-12-07
+docker compose exec app courtside-cli backtest --from 2026-12-01 --to 2026-12-06 --mode asof
+```
+
 Operating notes for `courtside-cli`:
 
 - Run at most one `courtside-cli` at a time beside the service. Each process has
@@ -51,7 +59,8 @@ Operating notes for `courtside-cli`:
   container restarts (e.g. a deploy). Re-run the same command to resume;
   finished days are skipped.
 - Exit status: 0 clean, 1 fatal error, 2 finished with failed days/summaries or
-  replay rows (re-run to retry).
+  replay rows (re-run to retry). `project` and `backtest` exit 0 or 1 (clap
+  usage errors exit 2 for every command).
 
 Checks (same as CI):
 

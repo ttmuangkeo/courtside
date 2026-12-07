@@ -1,0 +1,292 @@
+//! Pure parts of the `project` and `backtest` commands: argument parsing, the
+//! as-of OUT rule and the scorecard/report rendering. No database.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::{DateTime, Utc};
+use clap::Parser;
+use courtside_cli::backtest_cmd::{self, Mode};
+use courtside_cli::project_cmd::{outs_from_statuses, render_scorecard};
+use courtside_cli::{Cli, Command};
+use courtside_domain::{
+    BoxScoreLine, Game, GameId, GameStatus, InjuryStatus, Player, PlayerId, Position,
+    ScoringSettings, StatLine, TeamId, VenueId,
+};
+use courtside_projection::{
+    Adjustment, BacktestReport, Confidence, Factor, FactorAblation, History, ModelParams,
+    Projection,
+};
+
+const HOME: TeamId = TeamId(13);
+const AWAY: TeamId = TeamId(7);
+const OTHER: TeamId = TeamId(99);
+
+fn t(s: &str) -> DateTime<Utc> {
+    s.parse().unwrap()
+}
+
+fn game(id: i64, tip: &str, status: GameStatus) -> Game {
+    Game {
+        id: GameId(id),
+        tip_at: t(tip),
+        home: HOME,
+        away: AWAY,
+        venue: Some(VenueId(1)),
+        status,
+    }
+}
+
+fn player(id: i64, name: &str, team: TeamId) -> Player {
+    Player {
+        id: PlayerId(id),
+        name: name.to_string(),
+        position: Position::from_espn("G"),
+        team: Some(team),
+    }
+}
+
+fn line(game: i64, player: i64, team: TeamId, pts: u16) -> BoxScoreLine {
+    BoxScoreLine {
+        game: GameId(game),
+        player: PlayerId(player),
+        team,
+        started: true,
+        dnp: None,
+        stats: Some(StatLine {
+            minutes: 30,
+            pts,
+            fgm: 0,
+            fga: 0,
+            tpm: 0,
+            tpa: 0,
+            ftm: 0,
+            fta: 0,
+            oreb: 0,
+            dreb: 0,
+            reb: 0,
+            ast: 0,
+            stl: 0,
+            blk: 0,
+            tov: 0,
+            pf: 0,
+            plus_minus: 0,
+        }),
+    }
+}
+
+/// Two final games (Dec 1 and Dec 3, ET dates Nov 30 and Dec 2). Players: 1 Jalen Home (HOME),
+/// 2 Avery Away (AWAY), 3 Traded Guy (`Player.team` is OTHER, but his only line is for HOME, so
+/// as of any later tip he is on HOME), 4 Elsewhere (no lines at all).
+fn history() -> History {
+    let games = vec![
+        game(1, "2026-12-01T00:30:00Z", GameStatus::Final),
+        game(2, "2026-12-03T00:30:00Z", GameStatus::Final),
+    ];
+    let lines = vec![
+        line(1, 1, HOME, 20),
+        line(1, 2, AWAY, 18),
+        line(1, 3, HOME, 10),
+        line(2, 1, HOME, 22),
+        line(2, 2, AWAY, 16),
+    ];
+    let players = vec![
+        player(1, "Jalen Home", HOME),
+        player(2, "Avery Away", AWAY),
+        player(3, "Traded Guy", OTHER),
+        player(4, "Elsewhere", OTHER),
+    ];
+    History::build(games, lines, players, &ScoringSettings::espn_standard())
+}
+
+#[test]
+fn render_scorecard_shows_reasons() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let proj = Projection {
+        game: tonight.id,
+        player: PlayerId(1),
+        team: HOME,
+        baseline_fp: 21.0,
+        projected_fp: 24.1,
+        delta: 3.1,
+        confidence: Confidence::High,
+        adjustments: vec![
+            Adjustment {
+                factor: Factor::Arena,
+                delta_fp: 0.4,
+                n: 5,
+                reason: "+0.4: plays well in this arena".to_string(),
+            },
+            Adjustment {
+                factor: Factor::Minutes,
+                delta_fp: 2.7,
+                n: 10,
+                reason: "+2.7: more minutes with a teammate out".to_string(),
+            },
+        ],
+    };
+    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+
+    assert!(out.contains("Jalen Home"), "{out}");
+    assert!(out.contains("+3.1"), "{out}");
+    assert!(
+        out.contains("+2.7: more minutes with a teammate out"),
+        "{out}"
+    );
+    assert!(out.contains("+0.4: plays well in this arena"), "{out}");
+    assert!(out.contains("team 13"), "{out}");
+    assert!(out.contains("High"), "{out}");
+    // Header: the matchup and the ET tip (00:30Z on Dec 8 is 7:30 PM EST on Dec 7).
+    assert!(out.contains("team 7 @ team 13"), "{out}");
+    assert!(out.contains("7:30 PM ET"), "{out}");
+    // Largest |delta_fp| first.
+    let minutes = out.find("+2.7: more minutes").unwrap();
+    let arena = out.find("+0.4: plays well").unwrap();
+    assert!(minutes < arena, "{out}");
+}
+
+#[test]
+fn render_scorecard_game_without_projections() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let out = render_scorecard(&[(tonight, vec![])], &h);
+    assert!(out.contains("team 7 @ team 13"), "{out}");
+    assert!(out.contains("no projections"), "{out}");
+}
+
+#[test]
+fn backtest_cmd_parses_args() {
+    let missing = Cli::try_parse_from([
+        "courtside-cli",
+        "backtest",
+        "--from",
+        "2026-12-01",
+        "--to",
+        "2026-12-06",
+    ]);
+    assert!(missing.is_err(), "--mode must be required");
+
+    let cli = Cli::try_parse_from([
+        "courtside-cli",
+        "backtest",
+        "--from",
+        "2026-12-01",
+        "--to",
+        "2026-12-06",
+        "--mode",
+        "asof",
+    ])
+    .expect("--mode asof parses");
+    match cli.command {
+        Command::Backtest {
+            from,
+            to,
+            mode,
+            json,
+        } => {
+            assert_eq!(from.to_string(), "2026-12-01");
+            assert_eq!(to.to_string(), "2026-12-06");
+            assert_eq!(mode, Mode::Asof);
+            assert_eq!(json, None);
+        }
+        _ => panic!("expected backtest"),
+    }
+
+    let cli = Cli::try_parse_from([
+        "courtside-cli",
+        "backtest",
+        "--from",
+        "2026-12-01",
+        "--to",
+        "2026-12-06",
+        "--mode",
+        "hindsight",
+        "--json",
+        "out.json",
+    ])
+    .expect("--mode hindsight --json parses");
+    assert!(matches!(
+        cli.command,
+        Command::Backtest { mode: Mode::Hindsight, json: Some(ref p), .. } if p.to_str() == Some("out.json")
+    ));
+
+    assert!(
+        Cli::try_parse_from([
+            "courtside-cli",
+            "backtest",
+            "--from",
+            "2026-12-01",
+            "--to",
+            "2026-12-06",
+            "--mode",
+            "live"
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn project_cmd_parses_args() {
+    let cli = Cli::try_parse_from(["courtside-cli", "project", "--date", "2026-12-07", "--json"])
+        .expect("project parses");
+    assert!(matches!(cli.command, Command::Project { json: true, .. }));
+    assert!(Cli::try_parse_from(["courtside-cli", "project"]).is_err());
+}
+
+#[test]
+fn outs_filter_by_status_and_team_as_of_tip() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let statuses: HashMap<PlayerId, InjuryStatus> = [
+        (PlayerId(1), InjuryStatus::Out),          // HOME, out -> OUT
+        (PlayerId(2), InjuryStatus::Questionable), // AWAY, questionable -> plays
+        (PlayerId(3), InjuryStatus::Doubtful), // last line for HOME (Player.team is OTHER) -> OUT
+        (PlayerId(4), InjuryStatus::Out),      // no lines: not on either team as of tip
+        (PlayerId(5), InjuryStatus::Out),      // unknown player
+    ]
+    .into_iter()
+    .collect();
+
+    let outs = outs_from_statuses(&h, &tonight, &statuses, &ModelParams::default());
+    let want: HashSet<PlayerId> = [PlayerId(1), PlayerId(3)].into_iter().collect();
+    assert_eq!(outs, want);
+}
+
+#[test]
+fn outs_use_team_as_of_the_tip_not_later() {
+    let h = history();
+    // Before the first game nobody has a line, so nobody is on either team yet.
+    let early = game(0, "2026-11-30T00:30:00Z", GameStatus::Scheduled);
+    let statuses: HashMap<PlayerId, InjuryStatus> =
+        [(PlayerId(1), InjuryStatus::Out)].into_iter().collect();
+    assert!(outs_from_statuses(&h, &early, &statuses, &ModelParams::default()).is_empty());
+}
+
+#[test]
+fn render_report_shows_ablation_delta() {
+    let report = BacktestReport {
+        mode: "asof".to_string(),
+        games: 12,
+        player_games: 240,
+        mae_model: 7.5,
+        mae_baseline: 7.9,
+        bias_model: -0.25,
+        ablation: vec![
+            FactorAblation {
+                factor: Factor::Minutes,
+                mae_without: 7.8,
+            },
+            FactorAblation {
+                factor: Factor::Arena,
+                mae_without: 7.45,
+            },
+        ],
+    };
+    let out = backtest_cmd::render_report(&report);
+    for want in [
+        "asof", "12", "240", "7.500", "7.900", "-0.250", "Minutes", "7.800", "+0.300", "Arena",
+        "7.450", "-0.050",
+    ] {
+        assert!(out.contains(want), "missing {want}: {out}");
+    }
+}
