@@ -186,7 +186,8 @@ impl Ingestor {
     /// its normal cadence instead of in a tight loop. The exception is an
     /// ESPN 429: the shared rate limiter is paused, so every job (this tick's
     /// remaining ones included) waits it out in `acquire`, and the rate-limited
-    /// endpoint is left "never polled" so it goes first once the pause ends.
+    /// endpoint's `last` is left unchanged, so it stays due and is retried on
+    /// the first tick after the pause instead of a full interval later.
     ///
     /// Jobs and the sleep are raced against `shutdown`: one fetch can sit in
     /// retry backoff for minutes and we still want to stop promptly. A job
@@ -211,7 +212,7 @@ impl Ingestor {
                         if let Err(e) = &res
                             && is_rate_limited(e)
                         {
-                            // The limiter already logged the pause; don't mark polled.
+                            // The limiter already logged the pause; keep it due.
                             continue;
                         }
                         if let Err(e) = res {
