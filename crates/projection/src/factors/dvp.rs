@@ -16,8 +16,9 @@
 //!   window games that contained at least one matching line.
 //! - `delta_fp = e × base.rate × expected_minutes`.
 //!
-//! Returns `None` when the position is unknown, when no matching line exists for the opponent or
-//! the league, or when `League <= 0`.
+//! Returns `None` when the position is unknown, `base.rate <= 0`, when no matching line exists
+//! for the opponent or the league, or when `League <= 0`. The reason text quotes the raw
+//! (unshrunk) `Allowed / League - 1`, while `delta_fp` uses the shrunk effect.
 //!
 //! # Complexity
 //! O(W·R + G·R) where W = `dvp_window`, G = games in the league window and R = lines per game
@@ -53,6 +54,9 @@ fn bucket_label(pos: Position) -> &'static str {
 }
 
 pub fn dvp(c: &Ctx) -> Option<Adjustment> {
+    if c.base.rate <= 0.0 {
+        return None;
+    }
     let pos = c.h.player(c.player)?.position?;
     let in_bucket = |pg: &PlayerGame| {
         pg.played
@@ -97,12 +101,13 @@ pub fn dvp(c: &Ctx) -> Option<Adjustment> {
     }
     let league = ratio(l_fp, l_min).filter(|&l| l > 0.0)?;
 
-    let e = shrink(allowed / league - 1.0, n_opp_games, c.params.k_dvp);
+    let raw = allowed / league - 1.0;
+    let e = shrink(raw, n_opp_games, c.params.k_dvp);
     let delta_fp = e * c.base.rate * c.expected_minutes;
     if !delta_fp.is_finite() {
         return None;
     }
-    let more_less = if e >= 0.0 { "more" } else { "less" };
+    let more_less = if raw >= 0.0 { "more" } else { "less" };
     Some(Adjustment {
         factor: Factor::Dvp,
         delta_fp,
@@ -111,7 +116,7 @@ pub fn dvp(c: &Ctx) -> Option<Adjustment> {
             "{:+.1}: team {} allows {:.0}% {} FP/min to {} (last {} games)",
             delta_fp,
             c.opponent.0,
-            (e * 100.0).abs(),
+            (raw * 100.0).abs(),
             more_less,
             bucket_label(pos),
             n_opp_games

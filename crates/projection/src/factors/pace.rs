@@ -13,11 +13,13 @@
 //! - `e = shrink((pace_team + pace_opp) / 2 / league_pace − 1, min(n_team, n_opp), k_pace)`.
 //! - `delta_fp = e × base.rate × expected_minutes`.
 //!
-//! Returns `None` when either team has no usable games or `league_pace <= 0`.
+//! Returns `None` when `base.rate <= 0`, either team has no usable games or `league_pace <= 0`.
 //!
 //! # Complexity
-//! O(P·R + G·R) for P = `pace_window`, G = games in the league window and R = lines per game:
-//! a scan of each team's recent games plus one of the league window.
+//! Typically O(P·R + G·R) for P = `pace_window`, G = games in the league window and R = lines per game:
+//! a scan of each team's recent games plus one of the league window. The lookback scans back
+//! past games with no lines for the team (to still find `pace_window` usable ones), so it is
+//! unbounded in that degenerate case; P·R is the typical cost.
 
 use chrono::Duration;
 use courtside_domain::{GameId, TeamId};
@@ -54,6 +56,9 @@ fn team_pace(c: &Ctx, team: TeamId) -> Option<(f64, u32)> {
 }
 
 pub fn pace(c: &Ctx) -> Option<Adjustment> {
+    if c.base.rate <= 0.0 {
+        return None;
+    }
     let (p_team, n_team) = team_pace(c, c.team)?;
     let (p_opp, n_opp) = team_pace(c, c.opponent)?;
 

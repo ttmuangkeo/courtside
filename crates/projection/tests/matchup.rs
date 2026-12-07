@@ -45,7 +45,19 @@ fn with_ctx<R>(
     rate: f64,
     f: impl FnOnce(&Ctx) -> R,
 ) -> R {
-    let g: &Game = h.game(game).unwrap();
+    with_game_ctx(h, h.game(game).unwrap(), player, team, opponent, rate, f)
+}
+
+/// Like [`with_ctx`] but for an explicit (possibly doctored) `Game`.
+fn with_game_ctx<R>(
+    h: &History,
+    g: &Game,
+    player: PlayerId,
+    team: TeamId,
+    opponent: TeamId,
+    rate: f64,
+    f: impl FnOnce(&Ctx) -> R,
+) -> R {
     let outs = HashSet::new();
     let params = ModelParams::default();
     let c = Ctx {
@@ -67,6 +79,10 @@ fn with_ctx<R>(
 /// Recover the relative effect from an adjustment: `delta_fp / (rate * minutes)`.
 fn effect(a: &Adjustment, rate: f64) -> f64 {
     a.delta_fp / (rate * MINUTES)
+}
+
+fn params() -> ModelParams {
+    ModelParams::default()
 }
 
 fn assert_reason_prefix(a: &Adjustment) {
@@ -114,6 +130,7 @@ fn dvp_world(future_blowout: bool) -> DvpWorld {
     let c_sf = lg.player("C sf", "SF", c);
     let d_center = lg.player("D center", "C", d);
     let e_center = lg.player("E center", "C", e);
+    let e_sf = lg.player("E sf", "SF", e);
 
     for i in 0..15 {
         // Alternate home/away so "opposing" is not just "the away team".
@@ -134,6 +151,8 @@ fn dvp_world(future_blowout: bool) -> DvpWorld {
         let g = lg.game(d, e, &tip(i * 6));
         lg.line(g, d_center, 30, 30);
         lg.line(g, e_center, 30, 30);
+        // A neutral league-wide SF outside B's games: group bucketing would blend him in.
+        lg.line(g, e_sf, 30, 30);
     }
     let target = lg.game(a, b, &tip(40 * 6));
     if future_blowout {
@@ -161,7 +180,7 @@ fn dvp_soft_defense_positive() {
     assert_eq!(adj.n, 15);
     // Allowed 1.2; league centers: (15*(36+30) + 15*60) / (15*60 + 15*60) = 1.05.
     let raw = 1.2 / 1.05 - 1.0;
-    let expect = shrink(raw, 15, 10.0);
+    let expect = shrink(raw, 15, params().k_dvp);
     assert!(adj.delta_fp > 0.0);
     assert!((effect(&adj, RATE) - expect).abs() < 1e-9, "{adj:?}");
     assert_reason_prefix(&adj);
@@ -175,13 +194,90 @@ fn dvp_soft_defense_positive() {
 #[test]
 fn dvp_exact_position_buckets() {
     let w = dvp_world(false);
-    // The SF bucket must not be polluted by C's PF scoring 1.5 FP/min.
+    // SF bucket: only C's SF (1.0) vs B and the neutral E SF (1.0) exist, so exactly average.
+    // Under PosGroup bucketing the PF (1.5) would make allowed 1.25 vs league ~1.17.
     let sf = with_ctx(&w.h, w.target, w.a_sf, w.a, w.b, RATE, dvp).unwrap();
     assert!(sf.delta_fp.abs() < 1e-9, "SF must not see PF lines: {sf:?}");
     let pf = with_ctx(&w.h, w.target, w.a_pf, w.a, w.b, RATE, dvp).unwrap();
     // The only PF in the league is C's PF at 1.5 FP/min, all against B: allowed == league.
     assert!(pf.delta_fp.abs() < 1e-9, "{pf:?}");
     assert_eq!(pf.n, 15);
+}
+
+#[test]
+fn dvp_hybrid_guard_blends_pg_and_sg() {
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let c = lg.team("CCC");
+    let d = lg.team("DDD");
+    let e = lg.team("EEE");
+    let x = lg.player("A hybrid guard", "G", a);
+    let c_pg = lg.player("C pg", "PG", c);
+    let c_sg = lg.player("C sg", "SG", c);
+    let c_sf = lg.player("C sf", "SF", c);
+    let d_pg = lg.player("D pg", "PG", d);
+    let e_sg = lg.player("E sg", "SG", e);
+    for i in 0..15 {
+        let g = lg.game(b, c, &tip(i * 6));
+        lg.line(g, c_pg, 30, 36); // 1.2
+        lg.line(g, c_sg, 30, 30); // 1.0
+        lg.line(g, c_sf, 30, 90); // not a guard: must be ignored
+    }
+    for i in 15..30 {
+        let g = lg.game(d, e, &tip(i * 6));
+        lg.line(g, d_pg, 30, 30);
+        lg.line(g, e_sg, 30, 30);
+    }
+    let target = lg.game(a, b, &tip(240));
+    let h = build(&lg);
+
+    let adj = with_ctx(&h, target, x, a, b, RATE, dvp).unwrap();
+    // Allowed (both guards) = 66/60 = 1.1; league guards = (15*66 + 15*60)/(15*60 + 15*60) = 1.05.
+    let expect = shrink(1.1 / 1.05 - 1.0, 15, params().k_dvp);
+    assert!((effect(&adj, RATE) - expect).abs() < 1e-9, "{adj:?}");
+    assert!(adj.reason.contains("guards"), "{}", adj.reason);
+}
+
+#[test]
+fn dvp_weights_recent_games_more() {
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let c = lg.team("CCC");
+    let x = lg.player("A center", "C", a);
+    let c_center = lg.player("C center", "C", c);
+    // B allows a steadily rising rate: 30 + i FP in game i (oldest i = 0, newest i = 14).
+    for i in 0..15 {
+        let g = lg.game(b, c, &tip(i * 6));
+        lg.line(g, c_center, 30, 30 + i as u16);
+    }
+    let target = lg.game(a, b, &tip(240));
+    let h = build(&lg);
+
+    let adj = with_ctx(&h, target, x, a, b, RATE, dvp).unwrap();
+    // League is the unweighted mean: (30 + 44) / 2 / 30 ... = 37/30 exactly (arithmetic series).
+    let league = 37.0 / 30.0;
+    let w = courtside_projection::stats::ewma_weights(15, params().dvp_half_life);
+    // Index 0 = most recent game = 44 FP.
+    let allowed: f64 =
+        (0..15).map(|i| w[i] * (44 - i) as f64).sum::<f64>() / (w.iter().sum::<f64>() * 30.0);
+    assert!(allowed > league, "recency must beat the plain mean");
+    let expect = shrink(allowed / league - 1.0, 15, params().k_dvp);
+    assert!(effect(&adj, RATE) > 0.0);
+    assert!((effect(&adj, RATE) - expect).abs() < 1e-9, "{adj:?}");
+}
+
+#[test]
+fn dvp_and_pace_none_for_non_positive_base_rate() {
+    let w = dvp_world(false);
+    for rate in [0.0, -1.0] {
+        assert!(with_ctx(&w.h, w.target, w.a_center, w.a, w.b, rate, dvp).is_none());
+    }
+    let p = pace_world();
+    for rate in [0.0, -1.0] {
+        assert!(with_ctx(&p.h, p.target, p.a1, p.a, p.b, rate, pace).is_none());
+    }
 }
 
 #[test]
@@ -241,8 +337,18 @@ fn poss_stat(fga: u16, fta: u16, oreb: u16, tov: u16) -> StatLine {
     }
 }
 
-#[test]
-fn pace_fast_matchup_positive() {
+struct PaceWorld {
+    h: History,
+    target: GameId,
+    a: TeamId,
+    b: TeamId,
+    a1: PlayerId,
+}
+
+/// A and B each run 110 possessions in 10 games; C and D run 90 in 10 games. The league mean
+/// over 40 team-games is exactly 100, so both teams are 10% fast. The target game itself (whose
+/// tip equals `as_of`) carries absurd possession counts: it must be invisible.
+fn pace_world() -> PaceWorld {
     let mut lg = League::new();
     let a = lg.team("AAA");
     let b = lg.team("BBB");
@@ -256,8 +362,6 @@ fn pace_fast_matchup_positive() {
     let c2 = lg.player("c2", "C", c);
     let d1 = lg.player("d1", "PG", d);
     let d2 = lg.player("d2", "C", d);
-    // A and B each run 110 possessions in 10 games; C and D run 90 in 10 games.
-    // League mean over 40 team-games is exactly 100, so both teams are 10% fast.
     for i in 0..10 {
         let g = lg.game(a, b, &tip(i * 6));
         fast_lines(&mut lg, g, a1, a2);
@@ -267,12 +371,30 @@ fn pace_fast_matchup_positive() {
         slow_lines(&mut lg, g, d1, d2);
     }
     let target = lg.game(a, b, &tip(100 * 6));
-    let h = build(&lg);
+    lg.line_stats(target, a1, poss_stat(900, 0, 0, 0));
+    lg.line_stats(target, b1, poss_stat(900, 0, 0, 0));
+    PaceWorld {
+        h: build(&lg),
+        target,
+        a,
+        b,
+        a1,
+    }
+}
 
+#[test]
+fn pace_fast_matchup_positive() {
+    let PaceWorld {
+        h,
+        target,
+        a,
+        b,
+        a1,
+    } = pace_world();
     let adj = with_ctx(&h, target, a1, a, b, RATE, pace).unwrap();
     assert_eq!(adj.factor, Factor::Pace);
     assert_eq!(adj.n, 10);
-    let expect = shrink(0.10, 10, 5.0);
+    let expect = shrink(0.10, 10, params().k_pace);
     assert!((effect(&adj, RATE) - expect).abs() < 1e-9, "{adj:?}");
     assert!(adj.delta_fp > 0.0);
     assert_reason_prefix(&adj);
@@ -292,8 +414,6 @@ fn h2h_single_game_barely_moves() {
     lg.line(g1, x, 30, 60);
     let g2 = lg.game(a, c, &tip(6));
     lg.line(g2, x, 30, 300);
-    let g3 = lg.game(c, b, &tip(12));
-    let _ = g3;
     let target = lg.game(b, a, &tip(100));
     let future = lg.game(a, b, &tip(101));
     lg.line(future, x, 30, 900);
@@ -304,7 +424,7 @@ fn h2h_single_game_barely_moves() {
     assert_eq!(adj.n, 1);
     let e = effect(&adj, RATE);
     assert!(e > 0.0 && e < 0.05, "e = {e}");
-    assert!((e - shrink(1.0, 1, 20.0)).abs() < 1e-9);
+    assert!((e - shrink(1.0, 1, params().k_h2h)).abs() < 1e-9);
     assert_reason_prefix(&adj);
 }
 
@@ -352,6 +472,8 @@ fn arena_world() -> ArenaWorld {
     let g = lg.game(c, a, &tip(40));
     lg.line(g, x, 30, 15);
     let away_target = lg.game(b, a, &tip(100));
+    // A line in the target game itself (tip == as_of) must not count as a visit.
+    lg.line(away_target, x, 30, 900);
     let home_target = lg.game(a, b, &tip(110));
     ArenaWorld {
         h: build(&lg),
@@ -376,7 +498,7 @@ fn arena_away_uses_visits_only() {
     assert_eq!(adj.factor, Factor::Arena);
     assert_eq!(adj.n, 3);
     assert!(
-        (effect(&adj, RATE) - shrink(0.5, 3, 20.0)).abs() < 1e-9,
+        (effect(&adj, RATE) - shrink(0.5, 3, params().k_arena)).abs() < 1e-9,
         "{adj:?}"
     );
     assert_reason_prefix(&adj);
@@ -395,25 +517,9 @@ fn arena_none_without_venue_or_visits() {
     assert!(with_ctx(&h, target, x, a, b, RATE, arena).is_none());
 
     // Unknown venue.
-    let g = w.h.game(w.away_target).unwrap();
-    let mut no_venue = g.clone();
+    let mut no_venue = w.h.game(w.away_target).unwrap().clone();
     no_venue.venue = None;
-    let outs = HashSet::new();
-    let params = ModelParams::default();
-    let c = Ctx {
-        h: &w.h,
-        game: &no_venue,
-        player: w.x,
-        team: w.a,
-        opponent: w.b,
-        home: false,
-        as_of: g.tip_at,
-        base: base(RATE),
-        expected_minutes: MINUTES,
-        outs: &outs,
-        params: &params,
-    };
-    assert!(arena(&c).is_none());
+    assert!(with_game_ctx(&w.h, &no_venue, w.x, w.a, w.b, RATE, arena).is_none());
 }
 
 // ------------------------------------------------------------ no data
@@ -431,6 +537,26 @@ fn no_data_is_none_not_nan() {
     assert!(with_ctx(&h, target, x, a, b, RATE, pace).is_none());
     assert!(with_ctx(&h, target, x, a, b, RATE, h2h).is_none());
     assert!(with_ctx(&h, target, x, a, b, RATE, arena).is_none());
+}
+
+#[test]
+fn opponent_without_history_is_none() {
+    // A has plenty of games (vs C), but B has never played.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let c = lg.team("CCC");
+    let x = lg.player("x", "C", a);
+    let cp = lg.player("cp", "C", c);
+    for i in 0..5 {
+        let g = lg.game(a, c, &tip(i * 6));
+        lg.line_stats(g, x, poss_stat(80, 10, 5, 5));
+        lg.line_stats(g, cp, poss_stat(80, 10, 5, 5));
+    }
+    let target = lg.game(a, b, &tip(100));
+    let h = build(&lg);
+    assert!(with_ctx(&h, target, x, a, b, RATE, pace).is_none());
+    assert!(with_ctx(&h, target, x, a, b, RATE, dvp).is_none());
 }
 
 #[test]
