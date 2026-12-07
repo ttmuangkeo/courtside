@@ -256,7 +256,7 @@ fn dvp_weights_recent_games_more() {
     let h = build(&lg);
 
     let adj = with_ctx(&h, target, x, a, b, RATE, dvp).unwrap();
-    // League is the unweighted mean: (30 + 44) / 2 / 30 ... = 37/30 exactly (arithmetic series).
+    // League is unweighted: mean FP is (30 + 44) / 2 = 37 over 30 min each, so 37/30 FP/min.
     let league = 37.0 / 30.0;
     let w = courtside_projection::stats::ewma_weights(15, params().dvp_half_life);
     // Index 0 = most recent game = 44 FP.
