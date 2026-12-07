@@ -184,7 +184,7 @@ impl History {
         let mut out = BTreeSet::new();
         for &g in recent {
             for pg in self.game_lines(g) {
-                if pg.played && self.current_team(pg.player, as_of) == Some(t) {
+                if pg.played && pg.team == t && self.current_team(pg.player, as_of) == Some(t) {
                     out.insert(pg.player);
                 }
             }

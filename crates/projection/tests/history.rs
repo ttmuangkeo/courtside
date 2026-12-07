@@ -311,3 +311,26 @@ fn shrink_values() {
     assert_eq!(ewma_weights(3, 1.0), vec![1.0, 0.5, 0.25]);
     assert!(ewma_weights(0, 1.0).is_empty());
 }
+
+#[test]
+fn rotation_ignores_lines_played_for_the_other_team() {
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let regular = lg.player("Regular", "PG", a);
+    let newcomer = lg.player("Newcomer", "SG", b);
+
+    // Newcomer plays for B against A, is traded to A, then only DNPs for A.
+    let g1 = lg.game(a, b, "2025-01-01T00:00:00Z");
+    lg.line(g1, regular, 30, 20);
+    lg.line(g1, newcomer, 30, 20);
+    lg.trade(newcomer, a);
+    let g2 = lg.game(a, b, "2025-01-02T00:00:00Z");
+    lg.line(g2, regular, 30, 20);
+    lg.dnp(g2, newcomer);
+    let h = lg.build(&scoring());
+
+    let as_of = t("2025-01-03T00:00:00Z");
+    assert_eq!(h.current_team(newcomer, as_of), Some(a));
+    assert_eq!(h.rotation(a, as_of, 10), vec![regular]);
+}
