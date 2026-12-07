@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use courtside_domain::{PlayerId, TeamId};
+use courtside_domain::{GameId, PlayerId, TeamId};
 
 use crate::baseline::{Baseline, baseline};
 use crate::history::History;
@@ -62,20 +62,7 @@ pub fn expected_minutes(
     let mut redistributed = 0.0;
 
     for &out in rotation.iter().filter(|p| outs.contains(p)) {
-        let freed = if recent.is_empty() {
-            0.0
-        } else {
-            let total: f64 = recent
-                .iter()
-                .map(|&g| {
-                    h.game_lines(g)
-                        .iter()
-                        .find(|pg| pg.player == out && pg.team == team && pg.played)
-                        .map_or(0.0, |pg| pg.minutes)
-                })
-                .sum();
-            total / recent.len() as f64
-        };
+        let freed = recent_minutes(h, team, out, recent);
         if freed <= 0.0 {
             continue;
         }
@@ -145,4 +132,29 @@ pub fn expected_minutes(
         redistributed,
         sources,
     }
+}
+
+/// Mean of `p`'s played minutes for `team` over the games in `recent` (a missing line, a DNP or a
+/// line for another team counts as 0); `0.0` when `recent` is empty.
+///
+/// This is the one "recent minutes" rule: minutes redistribution uses it for the minutes an OUT
+/// player frees, and the usage factor uses it to skip long-term absences, so both agree on who
+/// is a long-term out.
+pub(crate) fn recent_minutes(h: &History, team: TeamId, p: PlayerId, recent: &[GameId]) -> f64 {
+    if recent.is_empty() {
+        return 0.0;
+    }
+    let total: f64 = recent
+        .iter()
+        .map(|&g| {
+            let lines = h.game_lines(g);
+            lines
+                .binary_search_by_key(&p, |pg| pg.player)
+                .ok()
+                .map(|i| &lines[i])
+                .filter(|pg| pg.played && pg.team == team)
+                .map_or(0.0, |pg| pg.minutes)
+        })
+        .sum();
+    total / recent.len() as f64
 }

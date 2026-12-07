@@ -4,6 +4,7 @@ use courtside_domain::{GameId, PlayerId};
 
 use super::{Adjustment, Ctx};
 use crate::history::{History, PlayerGame};
+use crate::minutes::recent_minutes;
 use crate::params::Factor;
 use crate::stats::{ratio, shrink};
 
@@ -16,15 +17,19 @@ use crate::stats::{ratio, shrink};
 ///   are skipped.
 ///
 /// The window is the team's last `usage_window` games before `as_of`, restricted to games where
-/// the player has a played line *for `c.team`* (games for a previous team never count). In that
-/// window a game is "with `o`" when `o` has a played line for `c.team`, otherwise "without".
-/// Each side's rate is `Σfp / Σmin` (ratio of sums); `raw = rate_without − rate_with`, and the
-/// per-minute effect is `shrink(raw, n_without, k_usage)`. A teammate needs ≥ 1 game on each
-/// side. Effects are summed over qualifying teammates and
-/// `delta_fp = Σ effect × expected_minutes`; `n` is the summed "without" game count.
+/// the player has a played line *for `c.team`* (games for a previous team never count).
 ///
-/// Known limitation: games before `o` joined the team count as "without", so a recent
-/// acquisition looks like a long absence.
+/// Per teammate the window is further cut to `o`'s current stint: games with `tip_at` at or after
+/// the oldest line of the trailing run of `o`'s lines for `c.team` (DNP lines count as being on
+/// the team). So games before `o` arrived (last season, before a trade or signing) are neither
+/// "with" nor "without" him. An absence before his first box line for the team (no line at all)
+/// is unobservable and is not counted.
+///
+/// Inside the stint a game is "with `o`" when `o` has a played line for `c.team`, otherwise
+/// "without". Each side's rate is `Σfp / Σmin` (ratio of sums); `raw = rate_without − rate_with`,
+/// and the per-minute effect is `shrink(raw, n_without, k_usage)`. A teammate needs ≥ 1 game on
+/// each side. Effects are summed over qualifying teammates and
+/// `delta_fp = Σ effect × expected_minutes`; `n` is the summed "without" game count.
 ///
 /// `None` when no teammate qualifies.
 pub fn usage(c: &Ctx) -> Option<Adjustment> {
@@ -55,18 +60,27 @@ pub fn usage(c: &Ctx) -> Option<Adjustment> {
         if o == c.player || h.current_team(o, c.as_of) != Some(c.team) {
             continue;
         }
-        let recent_min: f64 = recent
-            .iter()
-            .filter_map(|&g| played_for(h, g, o, c))
-            .map(|pg| pg.minutes)
-            .sum();
-        if recent_min / (recent.len() as f64) < p.usage_min_teammate_minutes {
+        if recent_minutes(h, c.team, o, recent) < p.usage_min_teammate_minutes {
             continue;
         }
 
+        // `o`'s current stint on the team starts at the oldest line of the trailing run of his
+        // lines for `c.team` (DNP lines count: he was on the roster). Earlier games say nothing
+        // about playing without him.
+        let Some(stint_start) = h
+            .player_log(o, c.as_of)
+            .iter()
+            .rev()
+            .take_while(|pg| pg.team == c.team)
+            .last()
+            .map(|pg| pg.tip_at)
+        else {
+            continue;
+        };
+
         let (mut with_fp, mut with_min, mut with_n) = (0.0, 0.0, 0u32);
         let (mut wo_fp, mut wo_min, mut wo_n) = (0.0, 0.0, 0u32);
-        for pg in &mine {
+        for pg in mine.iter().filter(|pg| pg.tip_at >= stint_start) {
             if played_for(h, pg.game, o, c).is_some() {
                 with_fp += pg.fp;
                 with_min += pg.minutes;

@@ -40,9 +40,10 @@ struct Acc {
 ///
 /// For each played player-game whose player has a known position group and a baseline (as of that
 /// game's tip) of ≥ `MIN_BASELINE_MINUTES`, take `ratio = (fp/min) / baseline.rate − 1`. The
-/// opponent's regular starter at the player's group is the player with the most starts for the
-/// opponent in its previous `STARTER_LOOKBACK_GAMES` games (ties → lowest id); player-games with
-/// no such starter are skipped. He is "out" when he has no played line in the game.
+/// opponent's regular starter at the player's group is the player, still on the opponent as of
+/// the tip, with the most starts for the opponent in its previous `STARTER_LOOKBACK_GAMES` games
+/// (ties → lowest id); player-games with no such starter are skipped. He is "out" when he has no
+/// played line for the opponent in the game.
 /// `beta[g] = mean(ratio | out) − mean(ratio | present)` with `n = count(out)`, only for groups
 /// with samples on both sides.
 ///
@@ -83,7 +84,8 @@ pub fn fit_opp_starter(h: &History, as_of: DateTime<Utc>, params: &ModelParams) 
             };
             let r = r - 1.0;
             let a = acc.entry(group).or_default();
-            if line(h, g, starter).is_some_and(|s| s.played) {
+            // Present only if he played *for the opponent* in this game.
+            if line(h, g, starter).is_some_and(|s| s.played && s.team == pg.opponent) {
                 a.present_sum += r;
                 a.present_n += 1;
             } else {
@@ -139,9 +141,10 @@ pub fn opp_starter_out(c: &Ctx, m: &OppStarterModel) -> Option<Adjustment> {
     })
 }
 
-/// `team`'s regular starter per position group as of `before`: the player with the most starts
-/// for `team` in its previous `STARTER_LOOKBACK_GAMES` games, ties broken by lowest id. Groups
-/// with no start (or players with unknown position) are absent.
+/// `team`'s regular starter per position group as of `before`: among players still on `team` as
+/// of `before` (`current_team`), the one with the most starts for `team` in its previous
+/// `STARTER_LOOKBACK_GAMES` games, ties broken by lowest id. Groups with no such start (or
+/// players with unknown position) are absent.
 fn regular_starters(
     h: &History,
     team: TeamId,
@@ -160,6 +163,10 @@ fn regular_starters(
     let mut best: HashMap<PosGroup, (PlayerId, u32)> = HashMap::new();
     // Ascending ids + strict `>` keep the lowest id on ties.
     for (p, n) in starts {
+        // A starter traded away since is not the team's starter any more.
+        if h.current_team(p, before) != Some(team) {
+            continue;
+        }
         let Some(group) = h.group(p) else {
             continue;
         };

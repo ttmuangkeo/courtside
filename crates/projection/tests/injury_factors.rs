@@ -199,6 +199,44 @@ fn usage_ignores_games_on_old_team() {
     assert_eq!(adj.n, 10);
 }
 
+#[test]
+fn usage_ignores_games_before_teammate_joined() {
+    // Proves: games before the OUT teammate joined `c.team` are not "without him". P plays 60
+    // team games at 1.0 FP/min, then a star arrives by trade and plays every one of the next 20
+    // (P at 0.9 FP/min). The star never missed a game for A, so there is no real absence and
+    // no usage bump (before the stint rule this priced ~+2.6 FP "without him (60 games)").
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let x = lg.team("XXX");
+    let p = lg.player("P", "SG", a);
+    let star = lg.player("Star", "PG", x);
+    // The star's old team: X vs B, not A's games.
+    for i in 0..60 {
+        let g = lg.game(x, b, &day(i));
+        lg.line(g, star, 30, 30);
+    }
+    // P's first 60 A games, before the star arrives (same days, other matchup slot).
+    for i in 0..60 {
+        let g = lg.game(a, b, &day(i).replace("T00", "T12"));
+        lg.line(g, p, 30, 30);
+    }
+    lg.trade(star, a);
+    for i in 60..80 {
+        let g = lg.game(a, b, &day(i));
+        lg.line(g, p, 30, 27);
+        lg.line(g, star, 30, 30);
+    }
+    let target = lg.game(a, b, &day(90));
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+    let tip = h.game(target).unwrap().tip_at;
+    assert_eq!(h.current_team(star, tip), Some(a));
+
+    let o = outs(&[star]);
+    assert_eq!(usage(&ctx(&h, target, p, &o, &params, 30.0)), None);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Opponent starter out
 // ---------------------------------------------------------------------------------------------
@@ -347,4 +385,54 @@ fn opp_starter_only_when_out() {
     assert_eq!(adj.n, n);
     assert!(adj.reason.starts_with('+'), "reason: {}", adj.reason);
     assert!(adj.reason.contains("Guard1"), "reason: {}", adj.reason);
+}
+
+#[test]
+fn opp_starter_ignores_traded_away_starter() {
+    // Proves: a regular starter who has since been traded away is not the opponent's regular
+    // starter any more. G1 starts 9 of B's last 10 games, then is traded to C (and plays for
+    // C once); G2 started the other game. Facing B, G2 is the regular G starter: with G2 OUT
+    // the adjustment fires, with only the departed G1 "OUT" it does not.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let c = lg.team("CCC");
+    let d = lg.team("DDD");
+    let me = lg.player("Me", "PG", a);
+    let g1 = lg.player("G1", "PG", b);
+    let g2 = lg.player("G2", "SG", b);
+    let other = lg.player("Other", "PG", d);
+    for i in 0..10 {
+        let g = lg.game(a, b, &day(i));
+        lg.line(g, me, 30, 30);
+        lg.line(g, g2, 20, 20);
+        if i < 9 {
+            lg.line(g, g1, 30, 30);
+            lg.start(g, g1);
+        } else {
+            lg.start(g, g2);
+        }
+    }
+    lg.trade(g1, c);
+    let g = lg.game(c, d, &day(10));
+    lg.line(g, g1, 30, 30);
+    lg.line(g, other, 30, 30);
+    let target = lg.game(a, b, &day(11));
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+    assert_eq!(h.current_team(g1, h.game(target).unwrap().tip_at), Some(c));
+
+    let m = OppStarterModel {
+        beta: [(PosGroup::G, (0.2, 100))].into_iter().collect(),
+    };
+    let g2_out = outs(&[g2]);
+    let adj = opp_starter_out(&ctx(&h, target, me, &g2_out, &params, 30.0), &m)
+        .expect("G2 is B's current regular G starter");
+    assert!(adj.reason.contains("G2"), "reason: {}", adj.reason);
+
+    let g1_out = outs(&[g1]);
+    assert_eq!(
+        opp_starter_out(&ctx(&h, target, me, &g1_out, &params, 30.0), &m),
+        None
+    );
 }

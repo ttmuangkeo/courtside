@@ -180,3 +180,44 @@ fn cap_and_conserve() {
     assert!((plan.expected[&s1] - 24.0).abs() < 1e-9);
     assert!((plan.expected[&s2] - 24.0).abs() < 1e-9);
 }
+
+#[test]
+fn cap_never_reduces_and_leftover_not_handed_out() {
+    // Proves two cap edge cases: (1) a player whose baseline is already above max_minutes keeps
+    // exactly his baseline (never reduced, no share); (2) when every available player hits the
+    // cap, the leftover is not handed out: `redistributed` is less than the freed minutes and
+    // equals the room actually filled, while `sources` still lists the OUT player's full freed
+    // minutes.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let out = lg.player("Out", "PG", a);
+    let hi = lg.player("Hi", "SG", a);
+    let s1 = lg.player("S1", "SF", a);
+    for gm in games(&mut lg, a, b, 5) {
+        lg.line(gm, out, 30, 30);
+        lg.line(gm, hi, 42, 42);
+        lg.line(gm, s1, 35, 35);
+    }
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+    let hi_base = baseline(&h, hi, as_of(), &params).unwrap().minutes;
+    let s1_base = baseline(&h, s1, as_of(), &params).unwrap().minutes;
+    assert!(hi_base > params.max_minutes);
+
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[out]), &params);
+    // (1) Above the cap: exactly his baseline, not pulled down to max_minutes.
+    assert_eq!(plan.expected[&hi], hi_base);
+    // (2) S1 fills to the cap; nobody else has room, so the rest of the 30 freed is dropped.
+    assert_eq!(plan.expected[&s1], params.max_minutes);
+    let room = params.max_minutes - s1_base;
+    assert!(plan.redistributed < 30.0);
+    assert!(
+        (plan.redistributed - room).abs() < 1e-9,
+        "redistributed = {}, room = {room}",
+        plan.redistributed
+    );
+    assert_eq!(plan.sources.len(), 1);
+    assert_eq!(plan.sources[0].0, out);
+    assert!((plan.sources[0].1 - 30.0).abs() < 1e-9);
+}
