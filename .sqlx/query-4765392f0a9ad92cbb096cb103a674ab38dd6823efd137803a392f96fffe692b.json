@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO teams (id, abbreviation, name)\n             SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::text[])\n             ON CONFLICT (id) DO UPDATE\n             SET abbreviation = EXCLUDED.abbreviation, name = EXCLUDED.name",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4765392f0a9ad92cbb096cb103a674ab38dd6823efd137803a392f96fffe692b"
+}

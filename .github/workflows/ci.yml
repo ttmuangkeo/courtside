@@ -31,6 +31,12 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install sqlx-cli
+        run: cargo install sqlx-cli --version 0.9.1 --no-default-features --features rustls,postgres --locked
+      - name: Apply migrations
+        run: sqlx migrate run --source crates/store/migrations
+      - name: Check sqlx offline metadata
+        run: cargo sqlx prepare --workspace --check
       - name: Format
         run: cargo fmt --check
       - name: Clippy

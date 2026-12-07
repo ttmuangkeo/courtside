@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO venues (id, name, city)\n             SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::text[])\n             ON CONFLICT (id) DO UPDATE\n             SET name = EXCLUDED.name, city = COALESCE(EXCLUDED.city, venues.city)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "19201919fba783afaf7d0318303cc56a6c1ad80b1d127211ecac2838e5e37be1"
+}

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO lineups (game_id, team_id, player_id, confirmed_at, source)\n             SELECT $1, t, p, $4, $5 FROM UNNEST($2::bigint[], $3::bigint[]) AS u(t, p)\n             ON CONFLICT (game_id, player_id) DO UPDATE\n             SET team_id = EXCLUDED.team_id,\n                 source = EXCLUDED.source,\n                 confirmed_at = EXCLUDED.confirmed_at\n             WHERE EXCLUDED.confirmed_at < lineups.confirmed_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8Array",
+        "Int8Array",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "beab272d1e2416c12e3ab1ce8fda99c3da544137f7d1a5d6467e958b3bc017cd"
+}
