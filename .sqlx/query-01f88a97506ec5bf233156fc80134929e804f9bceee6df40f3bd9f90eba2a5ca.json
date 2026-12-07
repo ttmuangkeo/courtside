@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO players (id, name, position, team_id)\n             SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::text[], $4::bigint[])\n             ON CONFLICT (id) DO UPDATE\n             SET name = EXCLUDED.name,\n                 position = COALESCE(EXCLUDED.position, players.position),\n                 team_id = COALESCE(EXCLUDED.team_id, players.team_id)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "01f88a97506ec5bf233156fc80134929e804f9bceee6df40f3bd9f90eba2a5ca"
+}

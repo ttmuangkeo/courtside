@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO box_score_lines (\n                 game_id, player_id, team_id, started, dnp, minutes, pts, fgm, fga, tpm, tpa,\n                 ftm, fta, oreb, dreb, reb, ast, stl, blk, tov, pf, plus_minus)\n             SELECT * FROM UNNEST(\n                 $1::bigint[], $2::bigint[], $3::bigint[], $4::bool[], $5::text[],\n                 $6::smallint[], $7::smallint[], $8::smallint[], $9::smallint[],\n                 $10::smallint[], $11::smallint[], $12::smallint[], $13::smallint[],\n                 $14::smallint[], $15::smallint[], $16::smallint[], $17::smallint[],\n                 $18::smallint[], $19::smallint[], $20::smallint[], $21::smallint[],\n                 $22::smallint[])\n             ON CONFLICT (game_id, player_id) DO UPDATE SET\n                 team_id = EXCLUDED.team_id, started = EXCLUDED.started, dnp = EXCLUDED.dnp,\n                 minutes = EXCLUDED.minutes, pts = EXCLUDED.pts, fgm = EXCLUDED.fgm,\n                 fga = EXCLUDED.fga, tpm = EXCLUDED.tpm, tpa = EXCLUDED.tpa,\n                 ftm = EXCLUDED.ftm, fta = EXCLUDED.fta, oreb = EXCLUDED.oreb,\n                 dreb = EXCLUDED.dreb, reb = EXCLUDED.reb, ast = EXCLUDED.ast,\n                 stl = EXCLUDED.stl, blk = EXCLUDED.blk, tov = EXCLUDED.tov,\n                 pf = EXCLUDED.pf, plus_minus = EXCLUDED.plus_minus",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "BoolArray",
+        "TextArray",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array",
+        "Int2Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7bbcd2076f6268587ada93a56ac714ad37eb08385126f63acaa7ea2418afe97f"
+}

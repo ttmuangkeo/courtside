@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO injury_snapshots (player_id, team_id, status, comment, observed_at)\n                 SELECT l.player_id, l.team_id, 'Active', NULL, $2\n                 FROM (\n                     SELECT DISTINCT ON (player_id) player_id, team_id, status\n                     FROM injury_snapshots\n                     ORDER BY player_id, observed_at DESC, id DESC\n                 ) l\n                 WHERE l.status <> 'Active' AND l.player_id <> ALL($1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5db92406b1c9c2975ab4eefe94c0cee463746a85fb4350f68ea2cd840f2e59cd"
+}

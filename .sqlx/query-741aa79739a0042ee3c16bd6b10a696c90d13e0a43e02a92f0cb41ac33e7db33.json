@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO games (id, tip_at, game_date, home_id, away_id, venue_id, status)\n             SELECT * FROM UNNEST(\n                 $1::bigint[], $2::timestamptz[], $3::date[], $4::bigint[],\n                 $5::bigint[], $6::bigint[], $7::text[])\n             ON CONFLICT (id) DO UPDATE\n             SET tip_at = EXCLUDED.tip_at,\n                 game_date = EXCLUDED.game_date,\n                 home_id = EXCLUDED.home_id,\n                 away_id = EXCLUDED.away_id,\n                 venue_id = COALESCE(EXCLUDED.venue_id, games.venue_id),\n                 status = EXCLUDED.status",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "TimestamptzArray",
+        "DateArray",
+        "Int8Array",
+        "Int8Array",
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "741aa79739a0042ee3c16bd6b10a696c90d13e0a43e02a92f0cb41ac33e7db33"
+}
