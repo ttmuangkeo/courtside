@@ -5,10 +5,12 @@
 
 mod boxscore;
 mod catalog;
+mod history;
 mod injury;
 mod lineup;
 mod raw;
 
+pub use history::HistoryRows;
 pub use raw::RawRow;
 
 use sqlx::PgPool;
@@ -26,6 +28,9 @@ pub enum StoreError {
     /// A value does not fit its column type (stats are stored as `smallint`).
     #[error("{field} value {value} is out of range for its column")]
     OutOfRange { field: &'static str, value: i64 },
+    /// A stat column is NULL on a line that has other stats (corrupt row).
+    #[error("{field} is NULL on a line with stats")]
+    NullStat { field: &'static str },
 }
 
 /// Convenience alias used across the store.
