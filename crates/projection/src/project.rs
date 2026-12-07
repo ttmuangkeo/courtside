@@ -1,19 +1,53 @@
-//! Game projection entry point (stub; implemented in Task 6).
+//! Game projection entry point: baseline + minutes + factor adjustments, with confidence and
+//! plain-English reasons.
+//!
+//! # How a projection is built
+//! For each side of the game, as of `game.tip_at`, every available (not OUT) rotation player with
+//! a baseline gets:
+//! 1. `baseline_fp = base.rate × base.minutes`.
+//! 2. A `Minutes` adjustment `base.rate × (expected − base.minutes)`, where `expected` comes from
+//!    [`expected_minutes`] (minutes freed by OUT teammates, redistributed). Omitted when the
+//!    player's minutes don't change.
+//! 3. Each other factor in [`Factor::ALL`] order (Usage, DvP, opponent starter out, pace,
+//!    head-to-head, arena), priced at `expected` minutes. Usage moves the per-minute rate, so it
+//!    doesn't double count the Minutes adjustment.
+//!
+//! Adjustments are additive: `projected_fp = max(0, baseline_fp + Σ delta_fp)` and
+//! `delta = projected_fp − baseline_fp` (equal to `Σ delta_fp` unless the clamp bites). A factor
+//! in `params.disabled` is simply left out; the others are priced exactly as if it were on.
 
 use std::collections::HashSet;
 
 use courtside_domain::{Game, GameId, PlayerId, TeamId};
 use serde::Serialize;
 
-use crate::factors::{Adjustment, OppStarterModel};
+use crate::baseline::{Baseline, baseline};
+use crate::factors::opp_starter::opp_starter_out;
+use crate::factors::{Adjustment, Ctx, OppStarterModel, arena, dvp, h2h, pace, usage};
 use crate::history::History;
-use crate::params::ModelParams;
+use crate::minutes::{MinutesPlan, expected_minutes};
+use crate::params::{Factor, ModelParams};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Confidence {
     Low,
     Medium,
     High,
+}
+
+impl Confidence {
+    /// `Low` with fewer than 8 baseline games or a minutes change over 8; `High` with at least
+    /// 20 games and a change of at most 3; otherwise `Medium`.
+    fn of(base: &Baseline, expected_minutes: f64) -> Confidence {
+        let shift = (expected_minutes - base.minutes).abs();
+        if base.games < 8 || shift > 8.0 {
+            Confidence::Low
+        } else if base.games >= 20 && shift <= 3.0 {
+            Confidence::High
+        } else {
+            Confidence::Medium
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -28,7 +62,9 @@ pub struct Projection {
     pub adjustments: Vec<Adjustment>,
 }
 
-#[allow(unused_variables)]
+/// Project every available rotation player of both teams for `game`, as of its tip. See the
+/// module docs for the model. Players in `outs`, outside the rotation, or without a baseline get
+/// no projection. Sorted by `delta` descending, ties by player id.
 pub fn project_game(
     h: &History,
     game: &Game,
@@ -36,6 +72,106 @@ pub fn project_game(
     opp: &OppStarterModel,
     params: &ModelParams,
 ) -> Vec<Projection> {
-    // Stub: implemented in Task 6.
-    Vec::new()
+    let as_of = game.tip_at;
+    let mut out = Vec::new();
+    for (team, opponent, home) in [(game.home, game.away, true), (game.away, game.home, false)] {
+        let plan = expected_minutes(h, team, as_of, outs, params);
+        // Rotation is sorted by id and `plan.expected` holds exactly the available rotation
+        // players with a baseline.
+        for p in h.rotation(team, as_of, params.rotation_window) {
+            let Some(&expected) = plan.expected.get(&p) else {
+                continue;
+            };
+            let Some(base) = baseline(h, p, as_of, params) else {
+                continue;
+            };
+            let ctx = Ctx {
+                h,
+                game,
+                player: p,
+                team,
+                opponent,
+                home,
+                as_of,
+                base,
+                expected_minutes: expected,
+                outs,
+                params,
+            };
+            out.push(project_player(&ctx, &plan, opp));
+        }
+    }
+    out.sort_by(|a, b| b.delta.total_cmp(&a.delta).then(a.player.cmp(&b.player)));
+    out
+}
+
+fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Projection {
+    let enabled = |f: Factor| !c.params.disabled.contains(&f);
+    let mut adjustments = Vec::new();
+    if enabled(Factor::Minutes) {
+        adjustments.extend(minutes_adjustment(c, plan));
+    }
+    for f in Factor::ALL.into_iter().filter(|&f| enabled(f)) {
+        let adj = match f {
+            Factor::Minutes => None,
+            Factor::Usage => usage::usage(c),
+            Factor::Dvp => dvp::dvp(c),
+            Factor::OppStarterOut => opp_starter_out(c, opp),
+            Factor::Pace => pace::pace(c),
+            Factor::HeadToHead => h2h::h2h(c),
+            Factor::Arena => arena::arena(c),
+        };
+        adjustments.extend(adj);
+    }
+    adjustments.retain(|a| a.delta_fp.is_finite());
+
+    let baseline_fp = c.base.fp();
+    let sum: f64 = adjustments.iter().map(|a| a.delta_fp).sum();
+    let projected_fp = (baseline_fp + sum).max(0.0);
+    Projection {
+        game: c.game.id,
+        player: c.player,
+        team: c.team,
+        baseline_fp,
+        projected_fp,
+        delta: projected_fp - baseline_fp,
+        confidence: Confidence::of(&c.base, c.expected_minutes),
+        adjustments,
+    }
+}
+
+/// `base.rate × (expected − base.minutes)`, naming the OUT teammates whose minutes were freed.
+/// `None` when the player's minutes don't change.
+fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
+    let shift = c.expected_minutes - c.base.minutes;
+    if shift == 0.0 {
+        return None;
+    }
+    let delta_fp = c.base.rate * shift;
+    let mut reason = format!(
+        "{delta_fp:+.1}: {:.1} {} minutes ({:.1} expected vs {:.1} baseline)",
+        shift.abs(),
+        if shift > 0.0 { "more" } else { "fewer" },
+        c.expected_minutes,
+        c.base.minutes,
+    );
+    if !plan.sources.is_empty() {
+        let names: Vec<String> = plan
+            .sources
+            .iter()
+            .map(|&(o, freed)| {
+                let name =
+                    c.h.player(o)
+                        .map_or_else(|| format!("player {}", o.0), |pl| pl.name.clone());
+                format!("{name} ({freed:.1} min)")
+            })
+            .collect();
+        reason.push_str(&format!(" with OUT: {}", names.join(", ")));
+    }
+    Some(Adjustment {
+        factor: Factor::Minutes,
+        delta_fp,
+        n: c.base.games,
+        reason,
+    })
 }
