@@ -125,3 +125,81 @@ impl GameLookups {
         }
     }
 }
+
+/// Everything the matchup screen shows for one game.
+#[derive(Debug, Clone, Serialize)]
+pub struct MatchupDto {
+    pub game: GameDto,
+    pub strip: StripDto,
+    /// Players treated as OUT for this game, ascending by id.
+    pub outs: Vec<OutDto>,
+    /// In engine order (delta descending); empty for postponed/canceled games.
+    pub projections: Vec<ProjectionDto>,
+    pub notes: Vec<String>,
+}
+
+/// Team comparison strip, everything as of the tip.
+#[derive(Debug, Clone, Serialize)]
+pub struct StripDto {
+    pub home: SideDto,
+    pub away: SideDto,
+    pub league_pace: Option<f64>,
+    /// This season's earlier meetings, oldest first.
+    pub series: Vec<GameDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SideDto {
+    pub team: TeamRef,
+    pub last10: RecordDto,
+    pub pace: Option<f64>,
+    pub pace_games: u32,
+    /// Positions with data, in `PG, SG, SF, PF, C` order.
+    pub dvp: Vec<DvpDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecordDto {
+    pub wins: u32,
+    pub losses: u32,
+}
+
+/// Fantasy points this team's defense allows to a position, relative to the
+/// league.
+#[derive(Debug, Clone, Serialize)]
+pub struct DvpDto {
+    pub position: &'static str,
+    /// Percent above (positive) or below the league average.
+    pub pct: f64,
+    pub games: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OutDto {
+    pub player: PlayerRef,
+    pub team_id: i64,
+    /// ESPN spelling, e.g. `Out`.
+    pub status: String,
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectionDto {
+    pub player: PlayerRef,
+    pub team_id: i64,
+    pub baseline_fp: f64,
+    pub projected_fp: f64,
+    pub delta: f64,
+    /// `low | medium | high`.
+    pub confidence: &'static str,
+    pub adjustments: Vec<AdjustmentDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AdjustmentDto {
+    /// `minutes | usage | dvp | opp_starter_out | pace | head_to_head | arena`.
+    pub factor: &'static str,
+    pub delta_fp: f64,
+    pub n: u32,
+    pub reason: String,
+}
