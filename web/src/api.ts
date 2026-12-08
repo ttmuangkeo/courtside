@@ -98,6 +98,27 @@ export interface Adjustment {
   reason: string
 }
 
+export type Call = 'start' | 'sit'
+export type Note = 'big_night' | 'quieter_night'
+
+export interface Verdict {
+  call: Call
+  note: Note | null
+  driver: Factor | null
+}
+
+export interface Freed {
+  player: PlayerRef
+  minutes: number
+}
+
+export interface Minutes {
+  usual: number
+  expected: number
+  bump: boolean
+  freed_by: Freed[]
+}
+
 export interface ProjectionRow {
   player: PlayerRef
   team_id: number
@@ -106,6 +127,8 @@ export interface ProjectionRow {
   delta: number
   confidence: 'low' | 'medium' | 'high'
   adjustments: Adjustment[]
+  verdict: Verdict
+  minutes: Minutes
 }
 
 export interface Matchup {

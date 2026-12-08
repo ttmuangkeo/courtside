@@ -69,16 +69,22 @@ export default function Matchup() {
           </ul>
         </section>
       )}
-      {projections.length > 0 && (
-        <section aria-label="Projections">
-          <h2>Projections</h2>
-          <ul className="list">
-            {projections.map((p) => (
-              <ProjectionRow key={p.player.id} row={p} team={team(p.team_id)} />
-            ))}
-          </ul>
-        </section>
-      )}
+      {[strip.away.team, strip.home.team].map((t) => {
+        const rows = projections.filter((p) => p.team_id === t.id)
+        if (rows.length === 0) return null
+        return (
+          <section key={t.id} aria-label={`${t.name} projections`}>
+            <h2>
+              <TeamLink team={t} />
+            </h2>
+            <ul className="list">
+              {rows.map((p) => (
+                <ProjectionRow key={p.player.id} row={p} />
+              ))}
+            </ul>
+          </section>
+        )
+      })}
     </>
   )
 }

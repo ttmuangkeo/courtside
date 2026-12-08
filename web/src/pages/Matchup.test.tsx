@@ -13,31 +13,79 @@ async function open() {
 }
 
 describe('Matchup', () => {
-  it('ranks projections and colors over/under', async () => {
+  it('groups projections by team, away first', async () => {
     await open()
-    const rows = screen.getAllByRole('button', { name: /proj/i })
-    expect(rows).toHaveLength(2)
-    expect(text(rows[0])).toContain('Jayson Tatum')
-    expect(text(rows[0])).toContain('+3.8')
-    expect(rows[0].classList.contains('over')).toBe(true)
-    expect(text(rows[1])).toContain('Jalen Brunson')
-    expect(text(rows[1])).toContain('−2.6')
-    expect(rows[1].classList.contains('under')).toBe(true)
+    const sections = screen.getAllByRole('region', { name: /projections$/ })
+    expect(sections.map((s) => s.getAttribute('aria-label'))).toEqual([
+      'New York Knicks projections',
+      'Boston Celtics projections',
+    ])
+    const names = (el: HTMLElement) =>
+      within(el)
+        .getAllByRole('button', { name: /proj/i })
+        .map((b) => text(b.closest('li')))
+    const nyk = names(sections[0])
+    expect(nyk).toHaveLength(1)
+    expect(nyk[0]).toContain('Jalen Brunson')
+    const bos = names(sections[1])
+    expect(bos).toHaveLength(3)
+    expect(bos[0]).toContain('Jayson Tatum')
+    expect(bos[1]).toContain('Derrick White')
+    expect(bos[2]).toContain('Sam Hauser')
+    expect(within(sections[1]).getByRole('heading', { level: 2 }).textContent).toBe('BOS')
+    const tatum = within(sections[1]).getAllByRole('button', { name: /proj/i })[0]
+    expect(text(tatum)).toContain('+3.8')
+    expect(tatum.classList.contains('over')).toBe(true)
+    const brunson = within(sections[0]).getByRole('button', { name: /proj/i })
+    expect(text(brunson)).toContain('−2.6')
+    expect(brunson.classList.contains('under')).toBe(true)
     const link = screen.getByRole('link', { name: 'Jayson Tatum' })
     expect(link.getAttribute('href')).toBe('/players/201')
-    expect(text(link.closest('li'))).toContain('BOS')
+  })
+
+  it('shows verdict badges, note, driver and minutes bump', async () => {
+    await open()
+    const row = (name: string) => screen.getByRole('link', { name }).closest('li')!
+    const tatum = text(row('Jayson Tatum'))
+    expect(tatum).toContain('START')
+    expect(tatum).toContain('big night')
+    expect(tatum).toContain('Usage')
+    expect(tatum).toContain('+5 min · Jrue Holiday out')
+    expect(text(row('Derrick White'))).toContain('SIT')
+    expect(text(row('Jalen Brunson'))).not.toContain('min ·')
+  })
+
+  it('summary leads with the verdict', async () => {
+    await open()
+    const row = screen.getAllByRole('button', { name: /Jayson Tatum/ })[0]
+    await userEvent.click(row)
+    const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+    expect(text(panel.querySelector('.adj-summary')).startsWith('Start. Big night.')).toBe(true)
+  })
+
+  it('omits a team with no projections', async () => {
+    mockApi({
+      '/api/games/401': {
+        ...matchup,
+        projections: matchup.projections.filter((p) => p.team_id === 2),
+      },
+    })
+    renderAt('/games/401')
+    await screen.findByRole('heading', { name: 'NYK @ BOS' })
+    expect(screen.queryByRole('region', { name: 'New York Knicks projections' })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Boston Celtics projections' })).toBeTruthy()
   })
 
   it('projection row expands to a summary and plain-English adjustments', async () => {
     await open()
-    const row = screen.getAllByRole('button', { name: /proj/i })[0]
+    const row = screen.getAllByRole('button', { name: /proj/i })[1]
     expect(row.getAttribute('aria-expanded')).toBe('false')
     await userEvent.click(row)
     expect(row.getAttribute('aria-expanded')).toBe('true')
     const panel = document.getElementById(row.getAttribute('aria-controls')!)!
     expect(panel.hidden).toBe(false)
     expect(text(panel.querySelector('.adj-summary'))).toBe(
-      'Projected 44.0, 3.8 above the usual 40.2. Biggest factor: Usage (+2.1).',
+      'Start. Big night. Projected 44.0, 3.8 above the usual 40.2. Biggest factor: Usage (+2.1).',
     )
     const lines = within(panel).getAllByRole('listitem').map(text)
     expect(lines).toEqual([
@@ -50,18 +98,18 @@ describe('Matchup', () => {
 
   it('summary flags a biggest factor that rests on a thin sample', async () => {
     await open()
-    const row = screen.getAllByRole('button', { name: /proj/i })[1]
+    const row = screen.getAllByRole('button', { name: /proj/i })[0]
     await userEvent.click(row)
     const panel = document.getElementById(row.getAttribute('aria-controls')!)!
     expect(text(panel.querySelector('.adj-summary'))).toBe(
-      'Projected 42.4, 2.6 below the usual 45.0. Biggest factor: Pace (−2.6).',
+      'Start. Projected 42.4, 2.6 below the usual 45.0. Biggest factor: Pace (−2.6).',
     )
     expect(within(panel).getByText('Thin sample · counts 13%')).toBeTruthy()
   })
 
   it('a delta that rounds to +0.0 is never colored under', async () => {
     await open()
-    const row = screen.getAllByRole('button', { name: /proj/i })[1]
+    const row = screen.getAllByRole('button', { name: /proj/i })[0]
     await userEvent.click(row)
     const panel = document.getElementById(row.getAttribute('aria-controls')!)!
     const deltas = Array.from(panel.querySelectorAll('.adj-delta'))
@@ -95,8 +143,8 @@ describe('Matchup', () => {
     expect(within(header).getByRole('link', { name: 'BOS' }).getAttribute('href')).toBe('/teams/2')
     const strip = screen.getByRole('region', { name: 'NYK' })
     expect(within(strip).getByRole('link', { name: 'NYK' }).getAttribute('href')).toBe('/teams/18')
-    const brunson = screen.getByRole('link', { name: 'Jalen Brunson' }).closest('li')!
-    expect(within(brunson).getByRole('link', { name: 'NYK' }).getAttribute('href')).toBe('/teams/18')
+    const nyk = screen.getByRole('region', { name: 'New York Knicks projections' })
+    expect(within(nyk).getByRole('link', { name: 'NYK' }).getAttribute('href')).toBe('/teams/18')
     const holiday = screen.getByRole('link', { name: 'Jrue Holiday' }).closest('li')!
     expect(within(holiday).getByRole('link', { name: 'BOS' }).getAttribute('href')).toBe('/teams/2')
   })

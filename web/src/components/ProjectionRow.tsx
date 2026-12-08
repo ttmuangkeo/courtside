@@ -1,8 +1,7 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
-import type { Adjustment, Factor, ProjectionRow as Projection, TeamRef } from '../api'
+import type { Adjustment, Factor, ProjectionRow as Projection } from '../api'
 import { signed } from '../format'
-import TeamLink from './TeamLink'
 
 const FACTOR_LABEL: Record<Factor, string> = {
   minutes: 'Minutes',
@@ -32,6 +31,12 @@ function evidence(kept: number): string | null {
 
 /** One sentence: where the projection lands vs. usual, and what moved it most. */
 function summary(row: Projection): string {
+  const { call, note } = row.verdict
+  const lead = `${call === 'start' ? 'Start.' : 'Sit.'}${note ? ` ${note === 'big_night' ? 'Big night.' : 'Quieter night.'}` : ''} `
+  return lead + detail(row)
+}
+
+function detail(row: Projection): string {
   const proj = row.projected_fp.toFixed(1)
   const base = row.baseline_fp.toFixed(1)
   const gap = Math.abs(row.delta)
@@ -48,7 +53,7 @@ function summary(row: Projection): string {
   return `${head} Biggest factor: ${FACTOR_LABEL[top.factor]} (${signed(top.delta_fp)})${thin}.`
 }
 
-export default function ProjectionRow({ row, team }: { row: Projection; team: TeamRef }) {
+export default function ProjectionRow({ row }: { row: Projection }) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
 
@@ -58,7 +63,6 @@ export default function ProjectionRow({ row, team }: { row: Projection; team: Te
         <Link to={`/players/${row.player.id}`} className="proj-name">
           {row.player.name}
         </Link>
-        <TeamLink team={team} className="abbr" />
         <button
           type="button"
           className={`proj-toggle ${tone(row.delta)}`}
@@ -75,6 +79,23 @@ export default function ProjectionRow({ row, team }: { row: Projection; team: Te
           <span className="proj-conf">{row.confidence}</span>
         </button>
       </div>
+      <p className="proj-meta">
+        <span className={`verdict ${row.verdict.call}`}>{row.verdict.call === 'start' ? 'START' : 'SIT'}</span>
+        {(row.verdict.note || row.verdict.driver) && (
+          <span className="verdict-line">
+            {row.verdict.note && (row.verdict.note === 'big_night' ? 'big night' : 'quieter night')}
+            {row.verdict.note && row.verdict.driver && ' · '}
+            {row.verdict.driver && FACTOR_LABEL[row.verdict.driver]}
+          </span>
+        )}
+        {row.minutes.bump && (
+          <span className="min-bump">
+            +{Math.round(row.minutes.expected - row.minutes.usual)} min
+            {row.minutes.freed_by.length > 0 &&
+              ` · ${row.minutes.freed_by.map((f) => f.player.name).join(', ')} out`}
+          </span>
+        )}
+      </p>
       <div id={panelId} className="adjustments" hidden={!open}>
         <p className="adj-summary">{summary(row)}</p>
         {row.adjustments.length > 0 && (
