@@ -42,7 +42,12 @@ pub fn expected_minutes(
 ) -> MinutesPlan {
     const EPS: f64 = 1e-12;
 
-    let rotation = h.rotation(team, as_of, params.rotation_window);
+    let rotation = h.rotation(
+        team,
+        as_of,
+        params.rotation_window,
+        params.rotation_max_age_days,
+    );
     // Both lists are in PlayerId order (rotation is sorted), so every sum below is deterministic.
     let avail: Vec<(PlayerId, Baseline)> = rotation
         .iter()

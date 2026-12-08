@@ -212,15 +212,18 @@ fn rotation_window() {
     let after_trade = t("2025-01-14T00:00:00Z");
 
     // Window of 10 reaches g[2] but not g[1]; the DNP-only player never qualifies.
-    assert_eq!(h.rotation(a, before_trade, 10), vec![star, ten_ago, traded]);
     assert_eq!(
-        h.rotation(a, before_trade, 11),
+        h.rotation(a, before_trade, 10, 30),
+        vec![star, ten_ago, traded]
+    );
+    assert_eq!(
+        h.rotation(a, before_trade, 11, 30),
         vec![star, ten_ago, eleven_ago, traded]
     );
     // Once the trade is visible, the player leaves A's rotation and joins C's.
-    assert_eq!(h.rotation(a, after_trade, 10), vec![star, ten_ago]);
-    assert_eq!(h.rotation(c, after_trade, 10), vec![traded]);
-    assert!(h.rotation(TeamId(99), after_trade, 10).is_empty());
+    assert_eq!(h.rotation(a, after_trade, 10, 30), vec![star, ten_ago]);
+    assert_eq!(h.rotation(c, after_trade, 10, 30), vec![traded]);
+    assert!(h.rotation(TeamId(99), after_trade, 10, 30).is_empty());
 }
 
 #[test]
@@ -257,8 +260,8 @@ fn future_game_invisible() {
     for tm in [a, b, c] {
         assert_eq!(with.team_games(tm, as_of), without.team_games(tm, as_of));
         assert_eq!(
-            with.rotation(tm, as_of, 10),
-            without.rotation(tm, as_of, 10)
+            with.rotation(tm, as_of, 10, 30),
+            without.rotation(tm, as_of, 10, 30)
         );
     }
     assert_eq!(with.current_team(p3, as_of), Some(b));
@@ -372,5 +375,33 @@ fn rotation_ignores_lines_played_for_the_other_team() {
 
     let as_of = t("2025-01-03T00:00:00Z");
     assert_eq!(h.current_team(newcomer, as_of), Some(a));
-    assert_eq!(h.rotation(a, as_of, 10), vec![regular]);
+    assert_eq!(h.rotation(a, as_of, 10, 30), vec![regular]);
+}
+
+#[test]
+fn rotation_ignores_stale_team_games() {
+    // Proves the recency rule: a team game older than `max_age_days` before `as_of` doesn't put
+    // anyone in the rotation, even inside the game-count window. So a season opener (after a
+    // months-long offseason) has an empty rotation instead of last season's roster.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let old = lg.player("LastSeason", "PG", a);
+    let fresh = lg.player("ThisMonth", "SG", a);
+    let g_old = lg.game(a, b, "2025-04-10T00:00:00Z");
+    lg.line(g_old, old, 30, 20);
+    let g_new = lg.game(a, b, "2025-10-22T00:00:00Z");
+    lg.line(g_new, fresh, 30, 20);
+    let h = lg.build(&scoring());
+
+    // Opening night: April is ~195 days back, so nobody qualifies.
+    assert!(h.rotation(a, t("2025-10-22T00:00:00Z"), 10, 30).is_empty());
+    // Second game: only the opener's players.
+    assert_eq!(
+        h.rotation(a, t("2025-10-24T00:00:00Z"), 10, 30),
+        vec![fresh]
+    );
+    // The cut is inclusive at exactly max_age_days.
+    assert_eq!(h.rotation(a, t("2025-05-10T00:00:00Z"), 10, 30), vec![old]);
+    assert!(h.rotation(a, t("2025-05-10T00:00:01Z"), 10, 30).is_empty());
 }

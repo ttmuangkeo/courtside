@@ -14,8 +14,10 @@ fn t(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
 }
 
+/// The day after the last of up to 10 January games, so every game is inside the rotation's
+/// age cut.
 fn as_of() -> DateTime<Utc> {
-    t("2026-01-01T00:00:00Z")
+    t("2025-01-11T00:00:00Z")
 }
 
 /// `n` consecutive games between `a` (home) and `b`, one per day in January 2025.

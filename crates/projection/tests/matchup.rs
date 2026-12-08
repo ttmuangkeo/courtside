@@ -34,6 +34,7 @@ fn base(rate: f64) -> Baseline {
         rate,
         minutes: MINUTES,
         games: 20,
+        last_played: t0(),
     }
 }
 
