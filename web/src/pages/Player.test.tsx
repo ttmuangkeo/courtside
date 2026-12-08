@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { playerPage } from '../test/fixtures'
+import { describe, expect, it, vi } from 'vitest'
+import { playerPage, NYK } from '../test/fixtures'
 import { mockApi, renderAt } from '../test/render'
 
 describe('Player page', () => {
@@ -24,6 +24,34 @@ describe('Player page', () => {
     expect(dnp.getByText("COACH'S DECISION")).toBeTruthy()
     expect(dnp.getAllByRole('cell')).toHaveLength(3)
     expect(rows[2].textContent).not.toMatch(/\d\.\d/)
+  })
+
+  it('a line without stats or DNP reason shows DNP, not nulls', async () => {
+    const bare = { ...playerPage.log[1], game_id: 380, opponent: NYK, dnp: null }
+    mockApi({ '/api/players/101': { ...playerPage, log: [bare] } })
+    renderAt('/players/101')
+
+    const table = await screen.findByRole('table', { name: 'Game log' })
+    const row = within(table).getAllByRole('row')[1]
+    expect(within(row).getByText('DNP')).toBeTruthy()
+    expect(row.textContent).not.toContain('null')
+  })
+
+  it('injury history with equal timestamps renders every entry', async () => {
+    const at = '2026-12-06T12:00:00Z'
+    const history = [
+      { status: 'Out', comment: 'Wrist surgery', observed_at: at },
+      { status: 'Questionable', comment: 'Sore ankle', observed_at: at },
+    ]
+    const consoleError = vi.spyOn(console, 'error')
+    mockApi({ '/api/players/101': { ...playerPage, injury_history: history } })
+    renderAt('/players/101')
+
+    const heading = await screen.findByRole('heading', { name: 'Injury history' })
+    expect(within(heading.parentElement!).getAllByRole('listitem')).toHaveLength(2)
+    // React reports duplicate keys through console.error.
+    expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 
   it('player page shows injury history newest first', async () => {

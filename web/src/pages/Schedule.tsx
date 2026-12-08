@@ -2,15 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
 import { getSchedule, type Game } from '../api'
 import { Empty, ErrorState, Loading } from '../components/States'
-
-function statusText(game: Game) {
-  if (game.status === 'live') return 'Live'
-  if (game.status === 'final') return 'Final'
-  if (game.status === 'scheduled') {
-    return new Date(game.tip_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  }
-  return game.status[0].toUpperCase() + game.status.slice(1)
-}
+import { statusText } from '../format'
 
 function GameRow({ game }: { game: Game }) {
   const scored = game.home_score !== null && game.away_score !== null
@@ -19,6 +11,7 @@ function GameRow({ game }: { game: Game }) {
       <Link to={`/games/${game.id}`} className="row game">
         <span className="teams">
           {game.away.abbreviation} @ {game.home.abbreviation}
+          {game.venue && <span className="venue muted">{game.venue.name}</span>}
         </span>
         {scored && (
           <span className="score">

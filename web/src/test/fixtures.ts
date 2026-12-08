@@ -47,11 +47,9 @@ export const matchup: Matchup = {
       pace: 98.4,
       pace_games: 10,
       dvp: [
-        { position: 'PG', pct: 8.2, games: 10 },
-        { position: 'SG', pct: 1.1, games: 10 },
-        { position: 'SF', pct: -0.4, games: 10 },
-        { position: 'PF', pct: -3.0, games: 10 },
-        { position: 'C', pct: -5.1, games: 10 },
+        { position: 'G', pct: 8.2, games: 10 },
+        { position: 'F', pct: -5.1, games: 10 },
+        { position: 'C', pct: 1.1, games: 10 },
       ],
     },
     away: { team: NYK, last10: { wins: 4, losses: 6 }, pace: null, pace_games: 0, dvp: [] },
@@ -75,8 +73,8 @@ export const matchup: Matchup = {
       delta: 3.8,
       confidence: 'high',
       adjustments: [
-        { factor: 'usage', delta_fp: 2.1, n: 10, reason: 'Holiday OUT: usage up' },
-        { factor: 'dvp', delta_fp: 1.7, n: 8, reason: 'NYK allows more to SFs' },
+        { factor: 'usage', delta_fp: 2.1, n: 10, reason: '+2.1: Holiday OUT: usage up' },
+        { factor: 'dvp', delta_fp: 1.7, n: 8, reason: '+1.7: NYK allows +9% to forwards' },
       ],
     },
     {
@@ -86,10 +84,13 @@ export const matchup: Matchup = {
       projected_fp: 42.4,
       delta: -2.6,
       confidence: 'medium',
-      adjustments: [{ factor: 'pace', delta_fp: -2.6, n: 6, reason: 'Slow pace expected' }],
+      adjustments: [
+        { factor: 'pace', delta_fp: -2.6, n: 6, reason: '-2.6: slow pace expected' },
+        { factor: 'head_to_head', delta_fp: -0.04, n: 3, reason: '-0.0: even vs BOS' },
+      ],
     },
   ],
-  notes: ['note: no injury report on file yet'],
+  notes: ['No injury report on file as of 2026-12-08 20:00 UTC — nobody is treated as OUT.'],
 }
 
 export const teamPage: TeamPage = {

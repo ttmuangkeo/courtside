@@ -52,7 +52,8 @@ export interface WinLoss {
 }
 
 export interface Dvp {
-  position: string
+  /** Guards, forwards or centers. */
+  position: 'G' | 'F' | 'C'
   pct: number
   games: number
 }

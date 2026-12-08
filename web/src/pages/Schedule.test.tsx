@@ -13,6 +13,7 @@ test('schedule shows games with teams, local tip time and final score', async ()
   expect(within(final).getByText('104')).toBeTruthy()
   expect(within(final).getByText('112')).toBeTruthy()
   expect(within(final).getByText('Final')).toBeTruthy()
+  expect(within(final).getByText('TD Garden').classList.contains('muted')).toBe(true)
 
   const upcoming = screen.getByRole('link', { name: /LAL @ DEN/ })
   expect(upcoming.getAttribute('href')).toBe('/games/402')

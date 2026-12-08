@@ -18,24 +18,28 @@ export default function Team() {
       <h1>{team.name}</h1>
       <section>
         <h2>Roster</h2>
-        <ul className="list">
-          {roster.map(({ player, injury }) => (
-            <li key={player.id} className="roster-item">
-              <div className="row-split">
-                <Link to={`/players/${player.id}`} className="row">
-                  {player.name}
-                </Link>
-                <span className="muted">{player.position}</span>
-              </div>
-              {injury && (
-                <p className="injury">
-                  <span className="badge">{injury.status}</span>
-                  {injury.comment && <span className="muted"> {injury.comment}</span>}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
+        {roster.length === 0 ? (
+          <Empty message="No current roster" />
+        ) : (
+          <ul className="list">
+            {roster.map(({ player, injury }) => (
+              <li key={player.id} className="roster-item">
+                <div className="row-split">
+                  <Link to={`/players/${player.id}`} className="row">
+                    {player.name}
+                  </Link>
+                  <span className="muted">{player.position}</span>
+                </div>
+                {injury && (
+                  <p className="injury">
+                    <span className="badge">{injury.status}</span>
+                    {injury.comment && <span className="muted"> {injury.comment}</span>}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
       <section>
         <h2>Recent games</h2>

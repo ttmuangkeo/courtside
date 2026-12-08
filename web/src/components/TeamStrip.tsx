@@ -3,15 +3,13 @@ import type { Dvp, Side, Strip } from '../api'
 import { signedPct } from '../format'
 import TeamLink from './TeamLink'
 
-/** The two highest and two lowest, without repeats. */
-function extremes(dvp: Dvp[]): Dvp[] {
-  const sorted = [...dvp].sort((a, b) => b.pct - a.pct)
-  const picked = [...sorted.slice(0, 2), ...sorted.slice(-2)]
-  return picked.filter((d, i) => picked.indexOf(d) === i)
+/** Every position bucket (G, F, C), the most generous defense first. */
+function byPct(dvp: Dvp[]): Dvp[] {
+  return [...dvp].sort((a, b) => b.pct - a.pct)
 }
 
 function SideColumn({ side, leaguePace }: { side: Side; leaguePace: number | null }) {
-  const chips = extremes(side.dvp)
+  const chips = byPct(side.dvp)
   let pace = '—'
   if (side.pace !== null) {
     pace = leaguePace === null ? side.pace.toFixed(1) : `${side.pace.toFixed(1)} (lg ${leaguePace.toFixed(1)})`
@@ -50,6 +48,7 @@ function SideColumn({ side, leaguePace }: { side: Side; leaguePace: number | nul
 export default function TeamStrip({ strip }: { strip: Strip }) {
   return (
     <section className="strip" aria-label="Team comparison">
+      <h2 className="sr-only">Team comparison</h2>
       <div className="sides">
         <SideColumn side={strip.away} leaguePace={strip.league_pace} />
         <SideColumn side={strip.home} leaguePace={strip.league_pace} />

@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
-import { matchup } from '../test/fixtures'
+import { matchup, NYK } from '../test/fixtures'
 import { mockApi, renderAt } from '../test/render'
 
 const text = (el: HTMLElement | null) => el?.textContent ?? ''
@@ -36,18 +36,29 @@ describe('Matchup', () => {
     expect(row.getAttribute('aria-expanded')).toBe('true')
     const list = document.getElementById(row.getAttribute('aria-controls')!)!
     expect(list.hidden).toBe(false)
-    expect(text(list)).toContain('+2.1 · Holiday OUT: usage up')
-    expect(text(list)).toContain('n=10')
-    expect(text(list)).toContain('+1.7 · NYK allows more to SFs')
-    expect(text(list)).toContain('n=8')
+    const lines = within(list).getAllByRole('listitem').map(text)
+    expect(lines[0]).toBe('Baseline 40.2 → 44.0')
+    expect(lines[1]).toBe('Usage · +2.1: Holiday OUT: usage up n=10')
+    expect(lines[2]).toBe('DvP · +1.7: NYK allows +9% to forwards n=8')
+    expect(within(list).getByText('Usage').classList.contains('over')).toBe(true)
+  })
+
+  it('a delta that rounds to +0.0 is never colored under', async () => {
+    await open()
+    const row = screen.getAllByRole('button', { name: /proj/i })[1]
+    await userEvent.click(row)
+    const list = document.getElementById(row.getAttribute('aria-controls')!)!
+    expect(within(list).getByText('Pace').classList.contains('under')).toBe(true)
+    expect(within(list).getByText('Head-to-head').classList.contains('over')).toBe(true)
   })
 
   it('shows team strip', async () => {
     await open()
     expect(screen.getByText('7-3')).toBeTruthy()
-    expect(screen.getByText('PG +8%')).toBeTruthy()
-    expect(screen.getByText('C −5%')).toBeTruthy()
-    expect(screen.queryByText(/SF/, { selector: '.dvp-chip' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 2, name: 'Team comparison' })).toBeTruthy()
+    const bos = screen.getByRole('region', { name: 'BOS' })
+    const chips = Array.from(bos.querySelectorAll('.dvp-chip')).map((c) => c.textContent)
+    expect(chips).toEqual(['G +8%', 'C +1%', 'F −5%'])
     expect(screen.getByText('98.4 (lg 99.1)')).toBeTruthy()
     expect(within(screen.getByRole('region', { name: 'NYK' })).getAllByText('—')).toHaveLength(2)
     const series = screen.getByRole('link', { name: /NYK 104 @ BOS 112/ })
@@ -82,7 +93,24 @@ describe('Matchup', () => {
 
   it('shows engine note as banner', async () => {
     await open()
-    expect(text(screen.getByRole('note'))).toContain('no injury report on file yet')
+    expect(text(screen.getByRole('note'))).toContain('No injury report on file as of 2026-12-08 20:00 UTC')
+  })
+
+  it('unknown game shows not-found message without retry', async () => {
+    mockApi({})
+    renderAt('/games/999')
+    expect(await screen.findByText('Game not found')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('a team id matching neither side links by id', async () => {
+    mockApi({
+      '/api/games/401': { ...matchup, outs: [{ ...matchup.outs[0], team_id: 99 }] },
+    })
+    renderAt('/games/401')
+    const holiday = (await screen.findByRole('link', { name: 'Jrue Holiday' })).closest('li')!
+    expect(within(holiday).getByRole('link', { name: '99' }).getAttribute('href')).toBe('/teams/99')
+    expect(within(holiday).queryByRole('link', { name: NYK.abbreviation })).toBeNull()
   })
 
   it('postponed matchup says not projected', async () => {

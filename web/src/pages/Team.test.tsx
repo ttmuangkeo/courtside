@@ -24,6 +24,12 @@ describe('Team page', () => {
     expect(loss.getAttribute('href')).toBe('/games/390')
   })
 
+  it('empty roster says so', async () => {
+    mockApi({ '/api/teams/2': { ...teamPage, roster: [] } })
+    renderAt('/teams/2')
+    expect(await screen.findByText('No current roster')).toBeTruthy()
+  })
+
   it('unknown team shows not-found message', async () => {
     mockApi({})
     renderAt('/teams/999')

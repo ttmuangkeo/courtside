@@ -1,25 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router'
-import { getMatchup, type Game } from '../api'
+import { ApiError, getMatchup, type Game, type TeamRef } from '../api'
 import ProjectionRow from '../components/ProjectionRow'
-import { ErrorState, Loading } from '../components/States'
+import { Empty, ErrorState, Loading } from '../components/States'
 import TeamLink from '../components/TeamLink'
 import TeamStrip from '../components/TeamStrip'
+import { statusText } from '../format'
 
 function statusLine(game: Game) {
   switch (game.status) {
     case 'postponed':
-      return 'Postponed — not projected'
     case 'canceled':
-      return 'Canceled — not projected'
-    case 'scheduled':
-      return new Date(game.tip_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      return `${statusText(game)} — not projected`
     case 'final':
       return game.home_score !== null && game.away_score !== null
         ? `Final · ${game.away_score}–${game.home_score}`
         : 'Final'
     default:
-      return game.status[0].toUpperCase() + game.status.slice(1)
+      return statusText(game)
   }
 }
 
@@ -28,10 +26,16 @@ export default function Matchup() {
   const query = useQuery({ queryKey: ['matchup', id], queryFn: () => getMatchup(id) })
 
   if (query.isPending) return <Loading />
+  if (query.error instanceof ApiError && query.error.status === 404) return <Empty message="Game not found" />
   if (query.isError) return <ErrorState error={query.error} onRetry={() => query.refetch()} />
 
   const { game, strip, outs, projections, notes } = query.data
-  const team = (teamId: number) => (teamId === strip.home.team.id ? strip.home.team : strip.away.team)
+  const team = (teamId: number): TeamRef => {
+    if (teamId === strip.home.team.id) return strip.home.team
+    if (teamId === strip.away.team.id) return strip.away.team
+    // Should not happen; link by id rather than to the wrong team.
+    return { id: teamId, abbreviation: String(teamId), name: String(teamId) }
+  }
 
   return (
     <>
@@ -44,8 +48,8 @@ export default function Matchup() {
           {game.venue && ` · ${game.venue.name}`}
         </p>
       </header>
-      {notes.map((n) => (
-        <p key={n} role="note" className="banner">
+      {notes.map((n, i) => (
+        <p key={i} role="note" className="banner">
           {n}
         </p>
       ))}

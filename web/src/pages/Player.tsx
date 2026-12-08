@@ -15,9 +15,9 @@ function LogRow({ line }: { line: LogLine }) {
       <td>
         {line.home ? 'vs' : '@'} <TeamLink team={line.opponent} />
       </td>
-      {line.dnp !== null ? (
+      {line.minutes === null ? (
         <td colSpan={HEADERS.length - 2} className="dnp">
-          {line.dnp}
+          {line.dnp ?? 'DNP'}
         </td>
       ) : (
         <>
@@ -94,8 +94,8 @@ export default function Player() {
           <Empty message="No injury history" />
         ) : (
           <ul className="list">
-            {injury_history.map((i) => (
-              <li key={i.observed_at} className="roster-item">
+            {injury_history.map((i, idx) => (
+              <li key={`${i.observed_at}-${idx}`} className="roster-item">
                 <span className="badge">{i.status}</span>
                 {i.comment && <span> {i.comment}</span>}
                 <span className="muted"> · {i.observed_at.slice(0, 10)}</span>
