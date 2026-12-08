@@ -9,6 +9,7 @@ mod history;
 mod injury;
 mod lineup;
 mod raw;
+mod read;
 
 pub use history::HistoryRows;
 pub use raw::RawRow;

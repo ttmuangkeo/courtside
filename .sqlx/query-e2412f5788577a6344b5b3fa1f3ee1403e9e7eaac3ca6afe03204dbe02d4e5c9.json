@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, tip_at, home_id, away_id, venue_id, status\n             FROM games\n             WHERE (home_id = $1 OR away_id = $1)\n               AND final_box_at IS NOT NULL AND tip_at < $2\n             ORDER BY tip_at DESC, id DESC\n             LIMIT $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tip_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "tip_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "home_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "home_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "away_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "away_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "venue_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "venue_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "status"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "e2412f5788577a6344b5b3fa1f3ee1403e9e7eaac3ca6afe03204dbe02d4e5c9"
+}
