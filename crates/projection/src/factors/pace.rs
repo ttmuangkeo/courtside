@@ -21,12 +21,12 @@
 //! past games with no lines for the team (to still find `pace_window` usable ones), so it is
 //! unbounded in that degenerate case; P·R is the typical cost.
 
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use courtside_domain::{GameId, TeamId};
 
-use super::{Adjustment, Ctx};
+use super::{Adjustment, Ctx, pct};
 use crate::history::History;
-use crate::params::Factor;
+use crate::params::{Factor, ModelParams};
 use crate::stats::{ewma_weights, ratio, shrink};
 
 /// Possessions `team` used in `game`, or `None` when the game has no lines for the team.
@@ -40,44 +40,54 @@ fn possessions(h: &History, game: GameId, team: TeamId) -> Option<f64> {
     any.then_some(total)
 }
 
-/// Recency-weighted team pace and the number of games behind it.
-fn team_pace(c: &Ctx, team: TeamId) -> Option<(f64, u32)> {
-    let poss: Vec<f64> =
-        c.h.team_games(team, c.as_of)
-            .iter()
-            .rev()
-            .filter_map(|&g| possessions(c.h, g, team))
-            .take(c.params.pace_window)
-            .collect();
-    let w = ewma_weights(poss.len(), c.params.pace_half_life);
+/// Recency-weighted team pace as of `as_of` and the number of games behind it.
+pub fn team_pace(
+    h: &History,
+    team: TeamId,
+    as_of: DateTime<Utc>,
+    params: &ModelParams,
+) -> Option<(f64, u32)> {
+    let poss: Vec<f64> = h
+        .team_games(team, as_of)
+        .iter()
+        .rev()
+        .filter_map(|&g| possessions(h, g, team))
+        .take(params.pace_window)
+        .collect();
+    let w = ewma_weights(poss.len(), params.pace_half_life);
     let num: f64 = poss.iter().zip(&w).map(|(p, w)| p * w).sum();
     let pace = ratio(num, w.iter().sum())?;
     Some((pace, poss.len() as u32))
+}
+
+/// Plain mean possessions per team-game over `[as_of - league_window_days, as_of)`.
+pub fn league_pace(h: &History, as_of: DateTime<Utc>, params: &ModelParams) -> Option<f64> {
+    let from = as_of - Duration::days(params.league_window_days);
+    let (mut total, mut count) = (0.0, 0u32);
+    for &g in h.games_in(from, as_of) {
+        let Some(game) = h.game(g) else { continue };
+        for t in [game.home, game.away] {
+            if let Some(p) = possessions(h, g, t) {
+                total += p;
+                count += 1;
+            }
+        }
+    }
+    ratio(total, f64::from(count))
 }
 
 pub fn pace(c: &Ctx) -> Option<Adjustment> {
     if c.base.rate <= 0.0 {
         return None;
     }
-    let (p_team, n_team) = team_pace(c, c.team)?;
-    let (p_opp, n_opp) = team_pace(c, c.opponent)?;
-
-    let from = c.as_of - Duration::days(c.params.league_window_days);
-    let (mut total, mut count) = (0.0, 0u32);
-    for &g in c.h.games_in(from, c.as_of) {
-        let Some(game) = c.h.game(g) else { continue };
-        for t in [game.home, game.away] {
-            if let Some(p) = possessions(c.h, g, t) {
-                total += p;
-                count += 1;
-            }
-        }
-    }
-    let league_pace = ratio(total, f64::from(count))?;
+    let (p_team, n_team) = team_pace(c.h, c.team, c.as_of, c.params)?;
+    let (p_opp, n_opp) = team_pace(c.h, c.opponent, c.as_of, c.params)?;
+    let league_pace = league_pace(c.h, c.as_of, c.params)?;
     let matchup = (p_team + p_opp) / 2.0;
 
     let n = n_team.min(n_opp);
-    let e = shrink(ratio(matchup, league_pace)? - 1.0, n, c.params.k_pace);
+    let raw = ratio(matchup, league_pace)? - 1.0;
+    let e = shrink(raw, n, c.params.k_pace);
     let delta_fp = e * c.base.rate * c.expected_minutes;
     if !delta_fp.is_finite() {
         return None;
@@ -86,15 +96,12 @@ pub fn pace(c: &Ctx) -> Option<Adjustment> {
         factor: Factor::Pace,
         delta_fp,
         n,
+        kept: shrink(1.0, n, c.params.k_pace),
         reason: format!(
-            "{:+.1}: teams {} and {} average {:.1} possessions vs {:.1} league ({:+.0}% pace, last {} games)",
-            delta_fp,
-            c.team.0,
-            c.opponent.0,
-            matchup,
-            league_pace,
-            (matchup / league_pace - 1.0) * 100.0,
-            n
+            "{delta_fp:+.1}: these two teams play {} than average ({matchup:.1} vs \
+             {league_pace:.1} possessions a game, last {n} games), so {} chances to score",
+            pct(raw, "faster", "slower"),
+            if raw >= 0.0 { "more" } else { "fewer" },
         ),
     })
 }

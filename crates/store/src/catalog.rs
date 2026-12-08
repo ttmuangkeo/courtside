@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use courtside_domain::{
-    Game, GameId, GameStatus, Player, PlayerId, Team, TeamId, Venue, VenueId, nba_game_date,
+    Game, GameId, GameStatus, Player, PlayerId, Team, Venue, VenueId, nba_game_date,
 };
 
+use crate::rows::game_from_row;
 use crate::{Result, Store};
 
 /// Keep one item per key (the last occurrence wins), returned sorted by key.
@@ -226,14 +227,7 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|r| Game {
-                id: GameId(r.id),
-                tip_at: r.tip_at,
-                home: TeamId(r.home_id),
-                away: TeamId(r.away_id),
-                venue: r.venue_id.map(VenueId),
-                status: GameStatus::from_espn(&r.status),
-            })
+            .map(|r| game_from_row(r.id, r.tip_at, r.home_id, r.away_id, r.venue_id, &r.status))
             .collect())
     }
 }

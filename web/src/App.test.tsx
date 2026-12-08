@@ -1,12 +1,17 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
-import App from './App'
+import { schedule, teams } from './test/fixtures'
+import { mockApi, renderAt } from './test/render'
 
-test('renders the Courtside heading and coming-soon line', () => {
-  render(<App />)
+test('top bar navigates between schedule and teams', async () => {
+  const user = userEvent.setup()
+  mockApi({ '/api/schedule': schedule, '/api/teams': teams })
+  renderAt('/')
 
-  expect(
-    screen.getByRole('heading', { level: 1, name: 'Courtside' }),
-  ).toBeTruthy()
-  expect(screen.getByText("Tonight's scorecard is coming soon.")).toBeTruthy()
+  await screen.findByRole('link', { name: /NYK @ BOS/ })
+  await user.click(screen.getByRole('link', { name: 'Teams' }))
+  expect(await screen.findByRole('link', { name: /Boston Celtics/ })).toBeTruthy()
+  await user.click(screen.getByRole('link', { name: 'Courtside' }))
+  expect(await screen.findByRole('link', { name: /NYK @ BOS/ })).toBeTruthy()
 })

@@ -25,12 +25,12 @@
 //! (about 20): one pass over the opponent's recent games plus one over the league window, each
 //! line costing a hash lookup for the line player's position.
 
-use chrono::Duration;
-use courtside_domain::Position;
+use chrono::{DateTime, Duration, Utc};
+use courtside_domain::{Position, TeamId};
 
-use super::{Adjustment, Ctx};
-use crate::history::PlayerGame;
-use crate::params::Factor;
+use super::{Adjustment, Ctx, pct};
+use crate::history::{History, PlayerGame};
+use crate::params::{Factor, ModelParams};
 use crate::stats::{ewma_weights, ratio, shrink};
 
 /// Does a line player at `line` belong to the bucket of a player at `pos`?
@@ -53,28 +53,31 @@ fn bucket_label(pos: Position) -> &'static str {
     }
 }
 
-pub fn dvp(c: &Ctx) -> Option<Adjustment> {
-    if c.base.rate <= 0.0 {
-        return None;
-    }
-    let pos = c.h.player(c.player)?.position?;
+/// Raw (unshrunk) `Allowed / League - 1` for `defense` against `pos` as of `as_of`, and the
+/// number of the defense's window games that contained a matching line. See the module docs.
+pub fn dvp_allowed(
+    h: &History,
+    defense: TeamId,
+    pos: Position,
+    as_of: DateTime<Utc>,
+    params: &ModelParams,
+) -> Option<(f64, u32)> {
     let in_bucket = |pg: &PlayerGame| {
         pg.played
-            && c.h
-                .player(pg.player)
+            && h.player(pg.player)
                 .and_then(|p| p.position)
                 .is_some_and(|lp| same_bucket(pos, lp))
     };
 
-    // Allowed: recency-weighted over the opponent's recent games.
-    let games = c.h.team_games(c.opponent, c.as_of);
-    let recent = &games[games.len().saturating_sub(c.params.dvp_window)..];
-    let weights = ewma_weights(recent.len(), c.params.dvp_half_life);
+    // Allowed: recency-weighted over the defense's recent games.
+    let games = h.team_games(defense, as_of);
+    let recent = &games[games.len().saturating_sub(params.dvp_window)..];
+    let weights = ewma_weights(recent.len(), params.dvp_half_life);
     let (mut w_fp, mut w_min, mut n_opp_games) = (0.0, 0.0, 0u32);
     for (i, &g) in recent.iter().rev().enumerate() {
         let (mut fp, mut min, mut any) = (0.0, 0.0, false);
-        for pg in c.h.game_lines(g) {
-            if pg.team != c.opponent && in_bucket(pg) {
+        for pg in h.game_lines(g) {
+            if pg.team != defense && in_bucket(pg) {
                 fp += pg.fp;
                 min += pg.minutes;
                 any = true;
@@ -89,10 +92,10 @@ pub fn dvp(c: &Ctx) -> Option<Adjustment> {
     let allowed = ratio(w_fp, w_min)?;
 
     // League: unweighted over every final game in the league window.
-    let from = c.as_of - Duration::days(c.params.league_window_days);
+    let from = as_of - Duration::days(params.league_window_days);
     let (mut l_fp, mut l_min) = (0.0, 0.0);
-    for &g in c.h.games_in(from, c.as_of) {
-        for pg in c.h.game_lines(g) {
+    for &g in h.games_in(from, as_of) {
+        for pg in h.game_lines(g) {
             if in_bucket(pg) {
                 l_fp += pg.fp;
                 l_min += pg.minutes;
@@ -100,26 +103,35 @@ pub fn dvp(c: &Ctx) -> Option<Adjustment> {
         }
     }
     let league = ratio(l_fp, l_min).filter(|&l| l > 0.0)?;
+    Some((allowed / league - 1.0, n_opp_games))
+}
 
-    let raw = allowed / league - 1.0;
+pub fn dvp(c: &Ctx) -> Option<Adjustment> {
+    if c.base.rate <= 0.0 {
+        return None;
+    }
+    let pos = c.h.player(c.player)?.position?;
+    let (raw, n_opp_games) = dvp_allowed(c.h, c.opponent, pos, c.as_of, c.params)?;
     let e = shrink(raw, n_opp_games, c.params.k_dvp);
     let delta_fp = e * c.base.rate * c.expected_minutes;
     if !delta_fp.is_finite() {
         return None;
     }
-    let more_less = if raw >= 0.0 { "more" } else { "less" };
     Some(Adjustment {
         factor: Factor::Dvp,
         delta_fp,
         n: n_opp_games,
+        kept: shrink(1.0, n_opp_games, c.params.k_dvp),
         reason: format!(
-            "{:+.1}: team {} allows {:.0}% {} FP/min to {} (last {} games)",
-            delta_fp,
-            c.opponent.0,
-            (raw * 100.0).abs(),
-            more_less,
+            "{delta_fp:+.1}: this opponent gives up {} FP per minute to {} than the league \
+             average ({}, last {n_opp_games} games)",
+            pct(raw, "more", "fewer"),
             bucket_label(pos),
-            n_opp_games
+            if raw >= 0.0 {
+                "softer defense"
+            } else {
+                "tougher defense"
+            },
         ),
     })
 }

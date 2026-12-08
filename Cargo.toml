@@ -15,6 +15,7 @@ courtside-espn = { path = "crates/espn" }
 courtside-store = { path = "crates/store" }
 courtside-ingest = { path = "crates/ingest" }
 courtside-projection = { path = "crates/projection" }
+courtside-scorecard = { path = "crates/scorecard" }
 courtside-api = { path = "crates/api" }
 courtside = { path = "crates/app" }
 

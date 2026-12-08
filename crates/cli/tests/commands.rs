@@ -13,8 +13,8 @@ use courtside_domain::{
     ScoringSettings, StatLine, TeamId, VenueId,
 };
 use courtside_projection::{
-    Adjustment, BacktestReport, Confidence, Factor, FactorAblation, History, ModelParams,
-    Projection,
+    Adjustment, BacktestReport, Call, Confidence, Factor, FactorAblation, History, MinutesOutlook,
+    ModelParams, Projection, verdict::verdict,
 };
 
 const HOME: TeamId = TeamId(13);
@@ -102,6 +102,22 @@ fn history() -> History {
 fn render_scorecard_shows_reasons() {
     let h = history();
     let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let adjustments = vec![
+        Adjustment {
+            factor: Factor::Arena,
+            delta_fp: 0.4,
+            n: 5,
+            kept: 0.2,
+            reason: "+0.4: plays well in this arena".to_string(),
+        },
+        Adjustment {
+            factor: Factor::Minutes,
+            delta_fp: 2.7,
+            n: 10,
+            kept: 1.0,
+            reason: "+2.7: more minutes with a teammate out".to_string(),
+        },
+    ];
     let proj = Projection {
         game: tonight.id,
         player: PlayerId(1),
@@ -110,20 +126,14 @@ fn render_scorecard_shows_reasons() {
         projected_fp: 24.1,
         delta: 3.1,
         confidence: Confidence::High,
-        adjustments: vec![
-            Adjustment {
-                factor: Factor::Arena,
-                delta_fp: 0.4,
-                n: 5,
-                reason: "+0.4: plays well in this arena".to_string(),
-            },
-            Adjustment {
-                factor: Factor::Minutes,
-                delta_fp: 2.7,
-                n: 10,
-                reason: "+2.7: more minutes with a teammate out".to_string(),
-            },
-        ],
+        verdict: verdict(24.1, 3.1, &adjustments, &ModelParams::default().verdict),
+        minutes: MinutesOutlook {
+            usual: 20.0,
+            expected: 29.0,
+            bump: true,
+            freed_by: vec![],
+        },
+        adjustments,
     };
     let out = render_scorecard(&[(tonight, vec![proj])], &h);
 
@@ -136,6 +146,9 @@ fn render_scorecard_shows_reasons() {
     assert!(out.contains("+0.4: plays well in this arena"), "{out}");
     assert!(out.contains("team 13"), "{out}");
     assert!(out.contains("High"), "{out}");
+    assert!(out.contains("Call"), "{out}");
+    assert!(out.contains("START · big night"), "{out}");
+    assert!(out.contains("+9 min"), "{out}");
     // Header: the matchup and the ET tip (00:30Z on Dec 8 is 7:30 PM EST on Dec 7).
     assert!(out.contains("team 7 @ team 13"), "{out}");
     assert!(out.contains("7:30 PM ET"), "{out}");
@@ -356,8 +369,15 @@ fn render_scorecard_ignores_negligible_reasons() {
         factor,
         delta_fp,
         n: 5,
+        kept: 1.0,
         reason: reason.to_string(),
     };
+    // The tiny ones are larger in list order and would tie for slot two.
+    let adjustments = vec![
+        adj(Factor::Dvp, -0.04, "-0.0: tiny dvp"),
+        adj(Factor::Pace, 0.049, "+0.0: tiny pace"),
+        adj(Factor::Arena, 0.3, "+0.3: real arena"),
+    ];
     let proj = Projection {
         game: tonight.id,
         player: PlayerId(1),
@@ -366,15 +386,70 @@ fn render_scorecard_ignores_negligible_reasons() {
         projected_fp: 21.3,
         delta: 0.3,
         confidence: Confidence::Medium,
-        // The tiny ones are larger in list order and would tie for slot two.
-        adjustments: vec![
-            adj(Factor::Dvp, -0.04, "-0.0: tiny dvp"),
-            adj(Factor::Pace, 0.049, "+0.0: tiny pace"),
-            adj(Factor::Arena, 0.3, "+0.3: real arena"),
-        ],
+        verdict: verdict(21.3, 0.3, &adjustments, &ModelParams::default().verdict),
+        minutes: MinutesOutlook {
+            usual: 30.0,
+            expected: 30.0,
+            bump: false,
+            freed_by: vec![],
+        },
+        adjustments,
     };
     let out = render_scorecard(&[(tonight, vec![proj])], &h);
     assert!(out.contains("+0.3: real arena"), "{out}");
     assert!(!out.contains("tiny dvp"), "{out}");
     assert!(!out.contains("tiny pace"), "{out}");
+}
+
+fn verdict_projection(projected: f64, delta: f64) -> Projection {
+    let adjustments = vec![Adjustment {
+        factor: Factor::Arena,
+        delta_fp: delta,
+        n: 5,
+        kept: 0.5,
+        reason: format!("{delta:+.1}: arena"),
+    }];
+    Projection {
+        game: GameId(3),
+        player: PlayerId(1),
+        team: HOME,
+        baseline_fp: projected - delta,
+        projected_fp: projected,
+        delta,
+        confidence: Confidence::Medium,
+        verdict: verdict(
+            projected,
+            delta,
+            &adjustments,
+            &ModelParams::default().verdict,
+        ),
+        minutes: MinutesOutlook {
+            usual: 30.0,
+            expected: 30.0,
+            bump: false,
+            freed_by: vec![],
+        },
+        adjustments,
+    }
+}
+
+#[test]
+fn render_scorecard_sit_without_bump() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let proj = verdict_projection(20.0, 1.0);
+    assert_eq!(proj.verdict.call, Call::Sit);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    assert!(out.contains("SIT"), "{out}");
+    assert!(!out.contains(" min"), "{out}");
+}
+
+#[test]
+fn render_scorecard_quieter_night_start() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let proj = verdict_projection(40.0, -3.5);
+    assert_eq!(proj.verdict.call, Call::Start);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    assert!(out.contains("START · quieter night"), "{out}");
 }

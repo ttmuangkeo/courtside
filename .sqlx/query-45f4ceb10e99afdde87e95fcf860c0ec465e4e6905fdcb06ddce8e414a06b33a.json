@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT b.game_id, b.team_id, COALESCE(SUM(b.pts), 0)::bigint AS \"pts!\"\n               FROM box_score_lines b\n               JOIN games g ON g.id = b.game_id\n               WHERE b.game_id = ANY($1) AND g.final_box_at IS NOT NULL\n               GROUP BY b.game_id, b.team_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "game_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "game_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "team_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "pts!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "45f4ceb10e99afdde87e95fcf860c0ec465e4e6905fdcb06ddce8e414a06b33a"
+}

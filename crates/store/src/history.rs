@@ -5,11 +5,11 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use courtside_domain::{
-    BoxScoreLine, Game, GameId, GameStatus, InjuryStatus, Player, PlayerId, Position, StatLine,
-    TeamId, VenueId,
+    BoxScoreLine, Game, GameId, InjuryStatus, Player, PlayerId, Position, TeamId,
 };
 
-use crate::{Result, Store, StoreError};
+use crate::rows::{game_from_row, stat_cols, stat_line};
+use crate::{Result, Store};
 
 /// Everything the projection engine needs to build its history index.
 #[derive(Debug, Clone, Default)]
@@ -20,15 +20,6 @@ pub struct HistoryRows {
     pub lines: Vec<BoxScoreLine>,
     /// All known players.
     pub players: Vec<Player>,
-}
-
-/// Checked `smallint` -> `u16` conversion for a stat column that must be set.
-fn unsmall(field: &'static str, v: Option<i16>) -> Result<u16> {
-    let v = v.ok_or(StoreError::NullStat { field })?;
-    u16::try_from(v).map_err(|_| StoreError::OutOfRange {
-        field,
-        value: i64::from(v),
-    })
 }
 
 impl Store {
@@ -48,14 +39,7 @@ impl Store {
         .fetch_all(&self.pool)
         .await?
         .into_iter()
-        .map(|r| Game {
-            id: GameId(r.id),
-            tip_at: r.tip_at,
-            home: TeamId(r.home_id),
-            away: TeamId(r.away_id),
-            venue: r.venue_id.map(VenueId),
-            status: GameStatus::from_espn(&r.status),
-        })
+        .map(|r| game_from_row(r.id, r.tip_at, r.home_id, r.away_id, r.venue_id, &r.status))
         .collect();
 
         let rows = sqlx::query!(
@@ -72,31 +56,7 @@ impl Store {
         .await?;
         let mut lines = Vec::with_capacity(rows.len());
         for r in rows {
-            // A DNP line has every stat column NULL; `minutes` is the sentinel.
-            let stats = match r.minutes {
-                None => None,
-                Some(_) => Some(StatLine {
-                    minutes: unsmall("minutes", r.minutes)?,
-                    pts: unsmall("pts", r.pts)?,
-                    fgm: unsmall("fgm", r.fgm)?,
-                    fga: unsmall("fga", r.fga)?,
-                    tpm: unsmall("tpm", r.tpm)?,
-                    tpa: unsmall("tpa", r.tpa)?,
-                    ftm: unsmall("ftm", r.ftm)?,
-                    fta: unsmall("fta", r.fta)?,
-                    oreb: unsmall("oreb", r.oreb)?,
-                    dreb: unsmall("dreb", r.dreb)?,
-                    reb: unsmall("reb", r.reb)?,
-                    ast: unsmall("ast", r.ast)?,
-                    stl: unsmall("stl", r.stl)?,
-                    blk: unsmall("blk", r.blk)?,
-                    tov: unsmall("tov", r.tov)?,
-                    pf: unsmall("pf", r.pf)?,
-                    plus_minus: r.plus_minus.ok_or(StoreError::NullStat {
-                        field: "plus_minus",
-                    })?,
-                }),
-            };
+            let stats = stat_line(stat_cols!(r))?;
             lines.push(BoxScoreLine {
                 game: GameId(r.game_id),
                 player: PlayerId(r.player_id),

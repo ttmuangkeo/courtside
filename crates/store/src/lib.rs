@@ -8,9 +8,13 @@ mod catalog;
 mod history;
 mod injury;
 mod lineup;
+mod players;
 mod raw;
+mod read;
+mod rows;
 
 pub use history::HistoryRows;
+pub use players::InjuryRow;
 pub use raw::RawRow;
 
 use sqlx::PgPool;

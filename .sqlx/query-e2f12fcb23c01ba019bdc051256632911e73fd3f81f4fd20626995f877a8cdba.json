@@ -1,0 +1,329 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT g.id AS game_id, g.tip_at, g.home_id, g.away_id, g.venue_id, g.status,\n                    l.team_id, l.started, l.dnp, l.minutes, l.pts, l.fgm, l.fga, l.tpm, l.tpa,\n                    l.ftm, l.fta, l.oreb, l.dreb, l.reb, l.ast, l.stl, l.blk, l.tov, l.pf,\n                    l.plus_minus\n             FROM box_score_lines l\n             JOIN games g ON g.id = l.game_id\n             WHERE l.player_id = $1 AND g.game_date >= $2 AND g.final_box_at IS NOT NULL\n             ORDER BY g.tip_at DESC, g.id DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "game_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "tip_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "tip_at"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "home_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "home_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "away_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "away_id"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "venue_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "venue_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "games",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "team_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "team_id"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "started",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "started"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "dnp",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "dnp"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "minutes",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "minutes"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "pts",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "pts"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "fgm",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "fgm"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "fga",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "fga"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "tpm",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "tpm"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "tpa",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "tpa"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "ftm",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "ftm"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "fta",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "fta"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "oreb",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "oreb"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "dreb",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "dreb"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "reb",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "reb"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "ast",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "ast"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "stl",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "stl"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "blk",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "blk"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "tov",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "tov"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
+        "name": "pf",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "pf"
+          }
+        }
+      },
+      {
+        "ordinal": 25,
+        "name": "plus_minus",
+        "type_info": "Int2",
+        "origin": {
+          "Table": {
+            "table": "box_score_lines",
+            "name": "plus_minus"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Date"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e2f12fcb23c01ba019bdc051256632911e73fd3f81f4fd20626995f877a8cdba"
+}

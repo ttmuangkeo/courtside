@@ -1,4 +1,4 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 
 /// The NBA "game date": the America/New_York calendar date of tip-off.
 ///
@@ -10,6 +10,16 @@ pub fn nba_game_date(tip_at: DateTime<Utc>) -> NaiveDate {
         .date_naive()
 }
 
+/// October 1 opening the NBA season that `date` falls in (the latest October 1 on or before it).
+pub fn season_start(date: NaiveDate) -> NaiveDate {
+    let year = if date.month() >= 10 {
+        date.year()
+    } else {
+        date.year() - 1
+    };
+    NaiveDate::from_ymd_opt(year, 10, 1).expect("October 1 is a valid date")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -17,6 +27,14 @@ mod tests {
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn season_start_is_previous_october_first() {
+        assert_eq!(season_start(d(2026, 12, 8)), d(2026, 10, 1));
+        assert_eq!(season_start(d(2027, 4, 2)), d(2026, 10, 1));
+        assert_eq!(season_start(d(2026, 10, 1)), d(2026, 10, 1));
+        assert_eq!(season_start(d(2026, 9, 30)), d(2025, 10, 1));
     }
 
     #[test]

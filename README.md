@@ -69,3 +69,33 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## Run the web app
+
+The React app in `web/` reads the service's read-only JSON API.
+
+1. Start Postgres (see Local dev) and run the service on `127.0.0.1:8080`:
+
+   ```sh
+   export DATABASE_URL=postgres://courtside:change-me@localhost:5432/courtside
+   cargo run -p courtside
+   ```
+
+   If the Docker Compose stack is running, skip this step: Vite's default
+   proxy target is that service. The Compose app already holds
+   `127.0.0.1:8080`, so `cargo run -p courtside` cannot bind the port; the
+   conflict is the port, not only the shared database (the service also runs
+   the ESPN poller, so two of them against one database would both poll).
+
+2. In another terminal, start the dev server:
+
+   ```sh
+   cd web && npm install && npm run dev
+   ```
+
+   Vite proxies `/api` to `http://127.0.0.1:8080`; set `COURTSIDE_API` to point
+   it at another address (e.g. `COURTSIDE_API=http://127.0.0.1:8081 npm run dev`).
+
+3. On a phone on the same Wi-Fi, open the `Network:` URL Vite prints
+   (`http://<laptop-ip>:5173`). The service itself stays bound to `127.0.0.1`;
+   only Vite is reachable from the network, and it proxies `/api`.

@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use courtside_domain::InjuryStatus;
 use serde::Serialize;
 
+use crate::verdict::VerdictParams;
+
 /// The adjustment factors layered on top of the baseline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Factor {
@@ -53,6 +55,8 @@ pub struct ModelParams {
     pub k_h2h: f64,
     pub k_arena: f64,
     pub k_opp_starter: f64,
+    /// Start/sit thresholds.
+    pub verdict: VerdictParams,
     /// Injury statuses treated as not playing (as-of mode).
     pub absent_statuses: Vec<InjuryStatus>,
     /// Factors switched off (for ablation).
@@ -82,6 +86,7 @@ impl Default for ModelParams {
             k_h2h: 20.0,
             k_arena: 20.0,
             k_opp_starter: 50.0,
+            verdict: VerdictParams::default(),
             absent_statuses: vec![InjuryStatus::Out, InjuryStatus::Doubtful],
             disabled: HashSet::new(),
         }
