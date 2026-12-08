@@ -73,9 +73,11 @@ the product, prefer the one with more learning value (e.g. self-hosting on a rea
 - These are undocumented and can change without notice. Hence the adapter layer and raw-response archive (§8).
 - NBA.com (`cdn.nba.com`, `stats.nba.com`) returned 403 / timed out from Tim's machine. Not used in v1.
 
-**Open risk: pre-tip starters.** 100 minutes before a scheduled game, ESPN's `summary` had **no** box-score
-players or starter flags, only the injury list. Whether ESPN publishes confirmed starters before tip
-(~30 min out) is being verified against a live game (SAC @ DEN, 2026-12-07 02:00Z). See §13.
+**Verified: ESPN does not publish starters before tip.** On 2026-12-07 four games (MIA @ IND, CHA @ TOR,
+BKN @ CHI, GS @ NO) were polled every ~65 s from 75 minutes before scheduled tip to 10 minutes after:
+`summary` stayed `STATUS_SCHEDULED` with no box-score players or starter flags the whole time. The live poller
+first recorded starters 11–13 minutes after scheduled tip, i.e. once the game actually started. Before tip,
+ESPN gives only the injury list. See §13.
 
 ### Hosting: Oracle Cloud Always Free
 
@@ -271,9 +273,11 @@ same files at the same time.
 
 ## 13. Open questions and risks
 
-- **Pre-tip starters on ESPN (verifying now).** If ESPN only publishes starters at tip, v1 still delivers the
-  injury-driven value (most of the "curveball"), and lineups are treated as *projected* until tip. A dedicated
-  pre-tip lineup source would then be a follow-up decision.
+- **Pre-tip starters: ESPN only has them at tip (verified 2026-12-07, §5).** ESPN daily lineups lock at each
+  game's start, so ESPN's confirmed starters arrive too late to act on. Consequences: v1's pre-tip value comes
+  from injury news (most of the "curveball") plus *projected* lineups (§8); "confirmed starter" pushes
+  (§10) fire at tip and are informational only. Whether to add a dedicated pre-tip lineup source (NBA.com
+  blocked scripted requests; other sites need a terms-of-use check) is an open decision for Phase 3.
 - ESPN endpoint drift: mitigated by adapters + archive + replay; add a daily "adapter health" check that alerts
   on parse failures.
 - Oracle capacity in Tim's home region; fallback is GCP e2-micro.
