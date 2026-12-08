@@ -1,13 +1,13 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
-import type { Factor, ProjectionRow as Projection, TeamRef } from '../api'
+import type { Adjustment, Factor, ProjectionRow as Projection, TeamRef } from '../api'
 import { signed } from '../format'
 import TeamLink from './TeamLink'
 
 const FACTOR_LABEL: Record<Factor, string> = {
   minutes: 'Minutes',
   usage: 'Usage',
-  dvp: 'DvP',
+  dvp: 'Defense vs. position',
   opp_starter_out: 'Opp. starter out',
   pace: 'Pace',
   head_to_head: 'Head-to-head',
@@ -16,6 +16,37 @@ const FACTOR_LABEL: Record<Factor, string> = {
 
 /** Color by the value as displayed, so a delta that rounds to `+0.0` is never red. */
 const tone = (n: number) => (signed(n).startsWith('+') ? 'over' : 'under')
+
+/** The engine prefixes every reason with its signed delta ("+0.4: "); we show that separately. */
+const body = (reason: string) => {
+  const s = reason.replace(/^[+-]\d+(\.\d+)?: /, '')
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+/** How much to trust a factor, from the share of its raw effect the model kept. */
+function evidence(kept: number): string | null {
+  if (kept >= 1) return null // not scaled down (Minutes)
+  const label = kept < 0.3 ? 'Thin sample' : kept < 0.6 ? 'Some evidence' : 'Solid evidence'
+  return `${label} · counts ${Math.round(kept * 100)}%`
+}
+
+/** One sentence: where the projection lands vs. usual, and what moved it most. */
+function summary(row: Projection): string {
+  const proj = row.projected_fp.toFixed(1)
+  const base = row.baseline_fp.toFixed(1)
+  const gap = Math.abs(row.delta)
+  const head =
+    gap < 0.5
+      ? `Projected ${proj}, about the same as the usual ${base}.`
+      : `Projected ${proj}, ${gap.toFixed(1)} ${row.delta > 0 ? 'above' : 'below'} the usual ${base}.`
+  const top = row.adjustments.reduce<Adjustment | null>(
+    (best, a) => (best && Math.abs(best.delta_fp) >= Math.abs(a.delta_fp) ? best : a),
+    null,
+  )
+  if (!top || Math.abs(top.delta_fp) < 0.05) return head
+  const thin = top.kept < 0.3 ? ', which rests on a thin sample' : ''
+  return `${head} Biggest factor: ${FACTOR_LABEL[top.factor]} (${signed(top.delta_fp)})${thin}.`
+}
 
 export default function ProjectionRow({ row, team }: { row: Projection; team: TeamRef }) {
   const [open, setOpen] = useState(false)
@@ -44,18 +75,31 @@ export default function ProjectionRow({ row, team }: { row: Projection; team: Te
           <span className="proj-conf">{row.confidence}</span>
         </button>
       </div>
-      <ul id={panelId} className="adjustments" hidden={!open}>
-        <li>
-          Baseline {row.baseline_fp.toFixed(1)} → {row.projected_fp.toFixed(1)}
-        </li>
-        {row.adjustments.map((a, i) => (
-          <li key={i}>
-            <span className={tone(a.delta_fp)}>{FACTOR_LABEL[a.factor]}</span>
-            {' · '}
-            {a.reason} <span className="muted">n={a.n}</span>
-          </li>
-        ))}
-      </ul>
+      <div id={panelId} className="adjustments" hidden={!open}>
+        <p className="adj-summary">{summary(row)}</p>
+        {row.adjustments.length > 0 && (
+          <ul className="adj-list">
+            {row.adjustments.map((a, i) => {
+              const ev = evidence(a.kept)
+              return (
+                <li key={i} className="adj">
+                  <span className={`adj-delta ${tone(a.delta_fp)}`}>{signed(a.delta_fp)}</span>
+                  <span className="adj-body">
+                    <span className="adj-label">{FACTOR_LABEL[a.factor]}</span>{' '}
+                    <span className="adj-text">{body(a.reason)}</span>
+                    {ev && <span className="adj-evidence muted">{ev}</span>}
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        <p className="adj-legend muted">
+          FP = fantasy points. Each factor adds to or subtracts from the usual. Factors based on
+          few games are scaled down: “counts 13%” means only 13% of the raw difference was used.
+          The {row.confidence} tag is how much to trust the projection overall.
+        </p>
+      </div>
     </li>
   )
 }

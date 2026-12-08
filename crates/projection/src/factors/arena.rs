@@ -14,7 +14,7 @@
 //! # Complexity
 //! O(N) for N games in the player's log (one linear scan).
 
-use super::{Adjustment, Ctx};
+use super::{Adjustment, Ctx, pct, plural};
 use crate::params::Factor;
 use crate::stats::{ratio, shrink};
 
@@ -37,7 +37,8 @@ pub fn arena(c: &Ctx) -> Option<Adjustment> {
         return None;
     }
     let rate_at = ratio(fp, min)?;
-    let e = shrink(ratio(rate_at, c.base.rate)? - 1.0, n, c.params.k_arena);
+    let raw = ratio(rate_at, c.base.rate)? - 1.0;
+    let e = shrink(raw, n, c.params.k_arena);
     let delta_fp = e * c.base.rate * c.expected_minutes;
     if !delta_fp.is_finite() {
         return None;
@@ -46,12 +47,12 @@ pub fn arena(c: &Ctx) -> Option<Adjustment> {
         factor: Factor::Arena,
         delta_fp,
         n,
+        kept: shrink(1.0, n, c.params.k_arena),
         reason: format!(
-            "{:+.1}: {:.2} FP/min in {} road game{} at this arena against a {:.2} baseline",
-            delta_fp,
-            rate_at,
-            n,
-            if n == 1 { "" } else { "s" },
+            "{delta_fp:+.1}: in {n} past road game{} at this arena, scored {rate_at:.2} FP per \
+             minute, {} than usual ({:.2})",
+            plural(n),
+            pct(raw, "better", "worse"),
             c.base.rate
         ),
     })

@@ -28,7 +28,7 @@
 use chrono::{DateTime, Duration, Utc};
 use courtside_domain::{Position, TeamId};
 
-use super::{Adjustment, Ctx};
+use super::{Adjustment, Ctx, pct};
 use crate::history::{History, PlayerGame};
 use crate::params::{Factor, ModelParams};
 use crate::stats::{ewma_weights, ratio, shrink};
@@ -117,19 +117,21 @@ pub fn dvp(c: &Ctx) -> Option<Adjustment> {
     if !delta_fp.is_finite() {
         return None;
     }
-    let more_less = if raw >= 0.0 { "more" } else { "less" };
     Some(Adjustment {
         factor: Factor::Dvp,
         delta_fp,
         n: n_opp_games,
+        kept: shrink(1.0, n_opp_games, c.params.k_dvp),
         reason: format!(
-            "{:+.1}: team {} allows {:.0}% {} FP/min to {} (last {} games)",
-            delta_fp,
-            c.opponent.0,
-            (raw * 100.0).abs(),
-            more_less,
+            "{delta_fp:+.1}: this opponent gives up {} FP per minute to {} than the league \
+             average ({}, last {n_opp_games} games)",
+            pct(raw, "more", "fewer"),
             bucket_label(pos),
-            n_opp_games
+            if raw >= 0.0 {
+                "softer defense"
+            } else {
+                "tougher defense"
+            },
         ),
     })
 }

@@ -157,10 +157,9 @@ fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
         return None;
     }
     let mut reason = format!(
-        "{delta_fp:+.1}: {:.1} {} minutes ({:.1} expected vs {:.1} baseline)",
-        shift.abs(),
-        if shift > 0.0 { "more" } else { "fewer" },
+        "{delta_fp:+.1}: expected to play {:.1} minutes, {} from a usual {:.1}",
         c.expected_minutes,
+        if shift > 0.0 { "up" } else { "down" },
         c.base.minutes,
     );
     if !plan.sources.is_empty() {
@@ -171,15 +170,19 @@ fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
                 let name =
                     c.h.player(o)
                         .map_or_else(|| format!("player {}", o.0), |pl| pl.name.clone());
-                format!("{name} ({freed:.1} min)")
+                format!("{name} ({freed:.1} min a game)")
             })
             .collect();
-        reason.push_str(&format!(" with OUT: {}", names.join(", ")));
+        reason.push_str(&format!(
+            ", because of minutes freed by OUT: {}",
+            names.join(", ")
+        ));
     }
     Some(Adjustment {
         factor: Factor::Minutes,
         delta_fp,
         n: c.base.games,
+        kept: 1.0,
         reason,
     })
 }

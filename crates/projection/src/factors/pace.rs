@@ -24,7 +24,7 @@
 use chrono::{DateTime, Duration, Utc};
 use courtside_domain::{GameId, TeamId};
 
-use super::{Adjustment, Ctx};
+use super::{Adjustment, Ctx, pct};
 use crate::history::History;
 use crate::params::{Factor, ModelParams};
 use crate::stats::{ewma_weights, ratio, shrink};
@@ -86,7 +86,8 @@ pub fn pace(c: &Ctx) -> Option<Adjustment> {
     let matchup = (p_team + p_opp) / 2.0;
 
     let n = n_team.min(n_opp);
-    let e = shrink(ratio(matchup, league_pace)? - 1.0, n, c.params.k_pace);
+    let raw = ratio(matchup, league_pace)? - 1.0;
+    let e = shrink(raw, n, c.params.k_pace);
     let delta_fp = e * c.base.rate * c.expected_minutes;
     if !delta_fp.is_finite() {
         return None;
@@ -95,15 +96,12 @@ pub fn pace(c: &Ctx) -> Option<Adjustment> {
         factor: Factor::Pace,
         delta_fp,
         n,
+        kept: shrink(1.0, n, c.params.k_pace),
         reason: format!(
-            "{:+.1}: teams {} and {} average {:.1} possessions vs {:.1} league ({:+.0}% pace, last {} games)",
-            delta_fp,
-            c.team.0,
-            c.opponent.0,
-            matchup,
-            league_pace,
-            (matchup / league_pace - 1.0) * 100.0,
-            n
+            "{delta_fp:+.1}: these two teams play {} than average ({matchup:.1} vs \
+             {league_pace:.1} possessions a game, last {n} games), so {} chances to score",
+            pct(raw, "faster", "slower"),
+            if raw >= 0.0 { "more" } else { "fewer" },
         ),
     })
 }

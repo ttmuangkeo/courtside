@@ -115,12 +115,14 @@ fn render_scorecard_shows_reasons() {
                 factor: Factor::Arena,
                 delta_fp: 0.4,
                 n: 5,
+                kept: 0.2,
                 reason: "+0.4: plays well in this arena".to_string(),
             },
             Adjustment {
                 factor: Factor::Minutes,
                 delta_fp: 2.7,
                 n: 10,
+                kept: 1.0,
                 reason: "+2.7: more minutes with a teammate out".to_string(),
             },
         ],
@@ -356,6 +358,7 @@ fn render_scorecard_ignores_negligible_reasons() {
         factor,
         delta_fp,
         n: 5,
+        kept: 1.0,
         reason: reason.to_string(),
     };
     let proj = Projection {

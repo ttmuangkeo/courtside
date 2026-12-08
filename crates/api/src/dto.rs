@@ -235,6 +235,8 @@ pub struct AdjustmentDto {
     pub factor: &'static str,
     pub delta_fp: f64,
     pub n: u32,
+    /// Share of the raw effect kept after sample-size shrinkage, `0..=1` (`1` = not shrunk).
+    pub kept: f64,
     pub reason: String,
 }
 

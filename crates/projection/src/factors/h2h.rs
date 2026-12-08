@@ -12,7 +12,7 @@
 //! # Complexity
 //! O(N) for N games in the player's log (one linear scan).
 
-use super::{Adjustment, Ctx};
+use super::{Adjustment, Ctx, pct, plural};
 use crate::params::Factor;
 use crate::stats::{ratio, shrink};
 
@@ -31,7 +31,8 @@ pub fn h2h(c: &Ctx) -> Option<Adjustment> {
         return None;
     }
     let rate_vs = ratio(fp, min)?;
-    let e = shrink(ratio(rate_vs, c.base.rate)? - 1.0, n, c.params.k_h2h);
+    let raw = ratio(rate_vs, c.base.rate)? - 1.0;
+    let e = shrink(raw, n, c.params.k_h2h);
     let delta_fp = e * c.base.rate * c.expected_minutes;
     if !delta_fp.is_finite() {
         return None;
@@ -40,13 +41,12 @@ pub fn h2h(c: &Ctx) -> Option<Adjustment> {
         factor: Factor::HeadToHead,
         delta_fp,
         n,
+        kept: shrink(1.0, n, c.params.k_h2h),
         reason: format!(
-            "{:+.1}: {:.2} FP/min in {} game{} vs team {} against a {:.2} baseline",
-            delta_fp,
-            rate_vs,
-            n,
-            if n == 1 { "" } else { "s" },
-            c.opponent.0,
+            "{delta_fp:+.1}: in {n} past game{} vs this opponent, scored {rate_vs:.2} FP per \
+             minute, {} than usual ({:.2})",
+            plural(n),
+            pct(raw, "better", "worse"),
             c.base.rate
         ),
     })

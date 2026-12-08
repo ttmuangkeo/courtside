@@ -411,7 +411,8 @@ fn all_finite() {
 
 #[test]
 fn reasons_have_numbers() {
-    // Proves: every adjustment's reason starts with a signed number ("+2.4: ..." / "-0.3: ...").
+    // Proves: every adjustment's reason starts with a signed number ("+2.4: ..." / "-0.3: ..."),
+    // reads as plain English (no team ids or "FP/min"), and reports a `kept` share in [0, 1].
     let s = season(8, 24, 11);
     let h = s.lg.build(&ScoringSettings::espn_standard());
     let params = ModelParams::default();
@@ -429,7 +430,17 @@ fn reasons_have_numbers() {
                         "{}",
                         a.reason
                     );
+                    // Plain English: no raw team ids, no "FP/min" shorthand.
+                    assert!(!a.reason.contains("team "), "team id in: {}", a.reason);
+                    assert!(!a.reason.contains("FP/min"), "jargon in: {}", a.reason);
+                    assert!(
+                        (0.0..=1.0).contains(&a.kept),
+                        "kept {} for {:?}",
+                        a.kept,
+                        a.factor
+                    );
                     if a.factor == Factor::Minutes {
+                        assert_eq!(a.kept, 1.0, "Minutes is never shrunk");
                         assert!(
                             !a.reason.starts_with("+0.0") && !a.reason.starts_with("-0.0"),
                             "negligible Minutes adjustment kept: {}",

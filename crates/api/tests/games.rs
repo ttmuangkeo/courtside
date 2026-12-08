@@ -239,6 +239,12 @@ async fn matchup_projections_equal_project_day(pool: PgPool) {
         .find(|p| !p["adjustments"].as_array().unwrap().is_empty())
         .expect("some projection has adjustments")["adjustments"][0];
     assert!(adj["factor"].is_string() && adj["reason"].is_string() && adj["n"].is_u64());
+    assert!(
+        adj["kept"]
+            .as_f64()
+            .is_some_and(|k| (0.0..=1.0).contains(&k)),
+        "{adj}"
+    );
 }
 
 #[sqlx::test(migrations = "../store/migrations")]

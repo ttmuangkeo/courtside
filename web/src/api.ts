@@ -93,6 +93,8 @@ export interface Adjustment {
   factor: Factor
   delta_fp: number
   n: number
+  /** Share of the raw effect kept after sample-size shrinkage, 0..1 (1 = not scaled down). */
+  kept: number
   reason: string
 }
 

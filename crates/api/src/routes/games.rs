@@ -273,6 +273,7 @@ fn adjustment_dto(a: &Adjustment) -> AdjustmentDto {
         factor: factor_label(a.factor),
         delta_fp: a.delta_fp,
         n: a.n,
+        kept: a.kept,
         reason: a.reason.clone(),
     }
 }

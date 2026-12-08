@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use courtside_domain::{PlayerId, PosGroup, TeamId};
 
 use super::usage::{line, name};
-use super::{Adjustment, Ctx};
+use super::{Adjustment, Ctx, pct};
 use crate::baseline::baseline;
 use crate::history::History;
 use crate::params::{Factor, ModelParams};
@@ -122,21 +122,21 @@ pub fn opp_starter_out(c: &Ctx, m: &OppStarterModel) -> Option<Adjustment> {
     if !delta_fp.is_finite() {
         return None;
     }
-    let plural = match group {
-        PosGroup::G => "guards",
-        PosGroup::F => "forwards",
-        PosGroup::C => "centers",
+    let (one, many) = match group {
+        PosGroup::G => ("guard", "guards"),
+        PosGroup::F => ("forward", "forwards"),
+        PosGroup::C => ("center", "centers"),
     };
     Some(Adjustment {
         factor: Factor::OppStarterOut,
         delta_fp,
         n,
+        kept: shrink(1.0, n, c.params.k_opp_starter),
         reason: format!(
-            "{delta_fp:+.1}: opponent's regular {group:?} starter {} OUT; {plural} average \
-             {:+.0}% FP/min vs a missing starter (n={n}, shrunk to {:+.0}%)",
+            "{delta_fp:+.1}: the opponent's usual starting {one}, {}, is OUT; across the \
+             league, {many} score {} per minute when the {one} they face is missing ({n} games)",
             name(c.h, starter),
-            beta * 100.0,
-            e * 100.0,
+            pct(beta, "more", "less"),
         ),
     })
 }

@@ -73,8 +73,14 @@ export const matchup: Matchup = {
       delta: 3.8,
       confidence: 'high',
       adjustments: [
-        { factor: 'usage', delta_fp: 2.1, n: 10, reason: '+2.1: Holiday OUT: usage up' },
-        { factor: 'dvp', delta_fp: 1.7, n: 8, reason: '+1.7: NYK allows +9% to forwards' },
+        { factor: 'usage', delta_fp: 2.1, n: 10, kept: 0.5, reason: '+2.1: Holiday is OUT' },
+        {
+          factor: 'dvp',
+          delta_fp: 1.7,
+          n: 8,
+          kept: 0.44,
+          reason: '+1.7: this opponent gives up 9% more FP per minute to forwards',
+        },
       ],
     },
     {
@@ -85,8 +91,14 @@ export const matchup: Matchup = {
       delta: -2.6,
       confidence: 'medium',
       adjustments: [
-        { factor: 'pace', delta_fp: -2.6, n: 6, reason: '-2.6: slow pace expected' },
-        { factor: 'head_to_head', delta_fp: -0.04, n: 3, reason: '-0.0: even vs BOS' },
+        { factor: 'pace', delta_fp: -2.6, n: 6, kept: 0.55, reason: '-2.6: slow pace expected' },
+        {
+          factor: 'head_to_head',
+          delta_fp: -0.04,
+          n: 3,
+          kept: 0.13,
+          reason: '-0.0: in 3 past games vs this opponent',
+        },
       ],
     },
   ],

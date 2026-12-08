@@ -54,6 +54,7 @@ pub fn usage(c: &Ctx) -> Option<Adjustment> {
 
     let me = name(h, c.player);
     let mut total_effect = 0.0;
+    let (mut abs_effect, mut abs_raw) = (0.0, 0.0);
     let mut total_n = 0u32;
     let mut parts = Vec::new();
     for o in outs {
@@ -105,10 +106,16 @@ pub fn usage(c: &Ctx) -> Option<Adjustment> {
             continue;
         }
         total_effect += effect;
+        abs_effect += effect.abs();
+        abs_raw += raw.abs();
         total_n += wo_n;
+        let o_name = name(h, o);
         parts.push(format!(
-            "{} OUT; {me} averages {effect:+.2} FP/min without him ({wo_n} games, raw {raw:+.2})",
-            name(h, o)
+            "{o_name} is OUT; in {wo_n} game{} without {o_name}, {me} scored {:.2} {} FP per \
+             minute ({rate_without:.2} vs {rate_with:.2})",
+            super::plural(wo_n),
+            raw.abs(),
+            if raw >= 0.0 { "more" } else { "fewer" },
         ));
     }
 
@@ -123,6 +130,12 @@ pub fn usage(c: &Ctx) -> Option<Adjustment> {
         factor: Factor::Usage,
         delta_fp,
         n: total_n,
+        // Each teammate is shrunk on its own sample, so report the overall share kept.
+        kept: if abs_raw > 0.0 {
+            abs_effect / abs_raw
+        } else {
+            0.0
+        },
         reason: format!("{delta_fp:+.1}: {}", parts.join(". ")),
     })
 }

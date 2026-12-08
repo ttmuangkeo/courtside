@@ -28,28 +28,46 @@ describe('Matchup', () => {
     expect(text(link.closest('li'))).toContain('BOS')
   })
 
-  it('projection row expands to show every adjustment with reason and n', async () => {
+  it('projection row expands to a summary and plain-English adjustments', async () => {
     await open()
     const row = screen.getAllByRole('button', { name: /proj/i })[0]
     expect(row.getAttribute('aria-expanded')).toBe('false')
     await userEvent.click(row)
     expect(row.getAttribute('aria-expanded')).toBe('true')
-    const list = document.getElementById(row.getAttribute('aria-controls')!)!
-    expect(list.hidden).toBe(false)
-    const lines = within(list).getAllByRole('listitem').map(text)
-    expect(lines[0]).toBe('Baseline 40.2 → 44.0')
-    expect(lines[1]).toBe('Usage · +2.1: Holiday OUT: usage up n=10')
-    expect(lines[2]).toBe('DvP · +1.7: NYK allows +9% to forwards n=8')
-    expect(within(list).getByText('Usage').classList.contains('over')).toBe(true)
+    const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+    expect(panel.hidden).toBe(false)
+    expect(text(panel.querySelector('.adj-summary'))).toBe(
+      'Projected 44.0, 3.8 above the usual 40.2. Biggest factor: Usage (+2.1).',
+    )
+    const lines = within(panel).getAllByRole('listitem').map(text)
+    expect(lines).toEqual([
+      '+2.1Usage Holiday is OUTSome evidence · counts 50%',
+      '+1.7Defense vs. position This opponent gives up 9% more FP per minute to forwardsSome evidence · counts 44%',
+    ])
+    expect(panel.querySelector('.adj-delta')!.classList.contains('over')).toBe(true)
+    expect(text(panel.querySelector('.adj-legend'))).toContain('FP = fantasy points')
+  })
+
+  it('summary flags a biggest factor that rests on a thin sample', async () => {
+    await open()
+    const row = screen.getAllByRole('button', { name: /proj/i })[1]
+    await userEvent.click(row)
+    const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+    expect(text(panel.querySelector('.adj-summary'))).toBe(
+      'Projected 42.4, 2.6 below the usual 45.0. Biggest factor: Pace (−2.6).',
+    )
+    expect(within(panel).getByText('Thin sample · counts 13%')).toBeTruthy()
   })
 
   it('a delta that rounds to +0.0 is never colored under', async () => {
     await open()
     const row = screen.getAllByRole('button', { name: /proj/i })[1]
     await userEvent.click(row)
-    const list = document.getElementById(row.getAttribute('aria-controls')!)!
-    expect(within(list).getByText('Pace').classList.contains('under')).toBe(true)
-    expect(within(list).getByText('Head-to-head').classList.contains('over')).toBe(true)
+    const panel = document.getElementById(row.getAttribute('aria-controls')!)!
+    const deltas = Array.from(panel.querySelectorAll('.adj-delta'))
+    expect(deltas.map((d) => d.textContent)).toEqual(['−2.6', '+0.0'])
+    expect(deltas[0].classList.contains('under')).toBe(true)
+    expect(deltas[1].classList.contains('over')).toBe(true)
   })
 
   it('shows team strip', async () => {

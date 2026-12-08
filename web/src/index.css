@@ -305,13 +305,54 @@ h3 {
 
 .adjustments {
   margin: 0;
-  padding: 0.5rem 0.75rem 0.75rem 1.5rem;
+  padding: 0.5rem 0.75rem 0.75rem;
   border-top: 1px solid var(--border);
   font-size: 0.875rem;
 }
 
 .adjustments[hidden] {
   display: none;
+}
+
+.adj-summary {
+  margin: 0 0 0.5rem;
+  font-weight: 600;
+}
+
+.adj-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.adj {
+  display: grid;
+  grid-template-columns: 3rem 1fr;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.adj-delta {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.adj-label {
+  display: block;
+  font-weight: 600;
+}
+
+.adj-evidence {
+  display: block;
+  font-size: 0.75rem;
+}
+
+.adj-legend {
+  margin: 0.75rem 0 0;
+  font-size: 0.75rem;
 }
 
 .team-link {
