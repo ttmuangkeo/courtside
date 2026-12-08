@@ -1,12 +1,9 @@
 import { Link, Route, Routes } from 'react-router'
 import Matchup from './pages/Matchup'
+import Player from './pages/Player'
 import Schedule from './pages/Schedule'
+import Team from './pages/Team'
 import Teams from './pages/Teams'
-
-// Placeholders until the matchup, team and player pages land.
-function Placeholder({ name }: { name: string }) {
-  return <p className="state">{name} is coming soon.</p>
-}
 
 export default function App() {
   return (
@@ -23,8 +20,8 @@ export default function App() {
           <Route path="/day/:date" element={<Schedule />} />
           <Route path="/games/:id" element={<Matchup />} />
           <Route path="/teams" element={<Teams />} />
-          <Route path="/teams/:id" element={<Placeholder name="Team" />} />
-          <Route path="/players/:id" element={<Placeholder name="Player" />} />
+          <Route path="/teams/:id" element={<Team />} />
+          <Route path="/players/:id" element={<Player />} />
         </Routes>
       </main>
     </>

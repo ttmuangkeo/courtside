@@ -1,4 +1,4 @@
-import type { Game, Matchup, Schedule, TeamRef } from '../api'
+import type { Game, Matchup, PlayerPage, Schedule, TeamPage, TeamRef } from '../api'
 
 export const BOS: TeamRef = { id: 2, abbreviation: 'BOS', name: 'Boston Celtics' }
 export const NYK: TeamRef = { id: 18, abbreviation: 'NYK', name: 'New York Knicks' }
@@ -90,4 +90,71 @@ export const matchup: Matchup = {
     },
   ],
   notes: ['note: no injury report on file yet'],
+}
+
+export const teamPage: TeamPage = {
+  team: BOS,
+  roster: [
+    {
+      player: { id: 101, name: 'Jayson Tatum', position: 'SF' },
+      injury: { status: 'Out', comment: 'Wrist surgery', observed_at: '2026-12-06T12:00:00Z' },
+    },
+    { player: { id: 102, name: 'Derrick White', position: 'SG' }, injury: null },
+  ],
+  recent: [
+    { game_id: 401, date: '2026-12-08', opponent: NYK, home: true, team_score: 112, opp_score: 104, result: 'W' },
+    { game_id: 390, date: '2026-12-05', opponent: DEN, home: false, team_score: 99, opp_score: 103, result: 'L' },
+  ],
+}
+
+const noStats = {
+  minutes: null,
+  pts: null,
+  reb: null,
+  ast: null,
+  stl: null,
+  blk: null,
+  tov: null,
+  fgm: null,
+  fga: null,
+  tpm: null,
+  tpa: null,
+  ftm: null,
+  fta: null,
+  fp: null,
+}
+
+export const playerPage: PlayerPage = {
+  player: { id: 101, name: 'Jayson Tatum', position: 'SF' },
+  team: BOS,
+  injury: { status: 'Out', comment: 'Wrist surgery', observed_at: '2026-12-06T12:00:00Z' },
+  injury_history: [
+    { status: 'Out', comment: 'Wrist surgery', observed_at: '2026-12-06T12:00:00Z' },
+    { status: 'Questionable', comment: 'Sore ankle', observed_at: '2026-11-20T12:00:00Z' },
+  ],
+  log: [
+    {
+      game_id: 401,
+      date: '2026-12-08',
+      opponent: NYK,
+      home: true,
+      started: true,
+      dnp: null,
+      minutes: 36,
+      pts: 28,
+      reb: 8,
+      ast: 5,
+      stl: 1,
+      blk: 0,
+      tov: 2,
+      fgm: 10,
+      fga: 20,
+      tpm: 3,
+      tpa: 8,
+      ftm: 5,
+      fta: 6,
+      fp: 47.25,
+    },
+    { game_id: 390, date: '2026-12-05', opponent: DEN, home: false, started: false, dnp: "COACH'S DECISION", ...noStats },
+  ],
 }

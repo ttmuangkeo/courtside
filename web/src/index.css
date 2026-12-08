@@ -318,3 +318,74 @@ h3 {
   min-width: 44px;
   font-weight: 700;
 }
+
+.roster-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding-bottom: 0.25rem;
+}
+
+.injury {
+  margin: 0;
+  padding: 0 0.75rem 0.5rem;
+  font-size: 0.875rem;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.table-scroll table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table-scroll th,
+.table-scroll td {
+  padding: 0 0.5rem;
+  text-align: right;
+}
+
+.table-scroll th:first-child,
+.table-scroll td:first-child,
+.table-scroll th:nth-child(2),
+.table-scroll td:nth-child(2) {
+  text-align: left;
+}
+
+.table-scroll th {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.table-scroll td.dnp {
+  text-align: left;
+  color: var(--muted);
+}
+
+.row-split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 0.75rem;
+}
+
+.roster-item .row {
+  flex: 1;
+  background: none;
+  border: 0;
+}
