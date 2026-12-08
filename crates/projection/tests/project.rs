@@ -5,7 +5,10 @@ use std::collections::HashSet;
 use chrono::{DateTime, Duration, Utc};
 use courtside_domain::{GameId, PlayerId, ScoringSettings, StatLine, TeamId};
 use courtside_projection::factors::fit_opp_starter;
-use courtside_projection::{Factor, History, ModelParams, Projection, project_game};
+use courtside_projection::{
+    Call, Confidence, Factor, History, ModelParams, Projection, baseline, project_game,
+    verdict::verdict,
+};
 use support::League;
 
 /// `hours` hours after 2025-01-01T00:00Z, as RFC 3339.
@@ -221,6 +224,49 @@ fn star_world() -> StarWorld {
         poole,
         opp_pg,
     }
+}
+
+#[test]
+fn star_out_bench_gets_bump_and_verdict() {
+    // Proves: with Curry OUT, Poole's minutes outlook shows the bump and names Curry; every
+    // projection's verdict/usual minutes agree with the pure functions; confidence never gates
+    // the call; and with nobody OUT no one has a bump or freed minutes.
+    let w = star_world();
+    let params = ModelParams::default();
+    let as_of = w.h.game(w.target).expect("target game").tip_at;
+    let ps = project(&w.h, w.target, &outs(&[w.curry]), &params);
+    let poole = find(&ps, w.poole);
+
+    let m = &poole.minutes;
+    assert!(m.expected > m.usual, "{m:?}");
+    assert_eq!(m.bump, m.expected - m.usual >= 4.0, "{m:?}");
+    assert!(
+        m.freed_by
+            .iter()
+            .any(|&(o, mins)| o == w.curry && mins > 0.0),
+        "{m:?}"
+    );
+
+    for p in &ps {
+        assert_eq!(
+            p.verdict,
+            verdict(p.projected_fp, p.delta, &p.adjustments, &params.verdict)
+        );
+        let usual = baseline(&w.h, p.player, as_of, &params).unwrap().minutes;
+        assert_eq!(p.minutes.usual, usual);
+    }
+
+    if poole.delta >= 3.0 {
+        assert_eq!(poole.verdict.call, Call::Start);
+        assert_eq!(poole.confidence, Confidence::Low);
+    }
+
+    let none = project(&w.h, w.target, &outs(&[]), &params);
+    assert!(
+        none.iter()
+            .all(|p| !p.minutes.bump && p.minutes.freed_by.is_empty()),
+        "{none:?}"
+    );
 }
 
 #[test]

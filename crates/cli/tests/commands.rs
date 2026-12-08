@@ -13,8 +13,8 @@ use courtside_domain::{
     ScoringSettings, StatLine, TeamId, VenueId,
 };
 use courtside_projection::{
-    Adjustment, BacktestReport, Confidence, Factor, FactorAblation, History, ModelParams,
-    Projection,
+    Adjustment, BacktestReport, Confidence, Factor, FactorAblation, History, MinutesOutlook,
+    ModelParams, Projection, verdict::verdict,
 };
 
 const HOME: TeamId = TeamId(13);
@@ -102,6 +102,22 @@ fn history() -> History {
 fn render_scorecard_shows_reasons() {
     let h = history();
     let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let adjustments = vec![
+        Adjustment {
+            factor: Factor::Arena,
+            delta_fp: 0.4,
+            n: 5,
+            kept: 0.2,
+            reason: "+0.4: plays well in this arena".to_string(),
+        },
+        Adjustment {
+            factor: Factor::Minutes,
+            delta_fp: 2.7,
+            n: 10,
+            kept: 1.0,
+            reason: "+2.7: more minutes with a teammate out".to_string(),
+        },
+    ];
     let proj = Projection {
         game: tonight.id,
         player: PlayerId(1),
@@ -110,22 +126,14 @@ fn render_scorecard_shows_reasons() {
         projected_fp: 24.1,
         delta: 3.1,
         confidence: Confidence::High,
-        adjustments: vec![
-            Adjustment {
-                factor: Factor::Arena,
-                delta_fp: 0.4,
-                n: 5,
-                kept: 0.2,
-                reason: "+0.4: plays well in this arena".to_string(),
-            },
-            Adjustment {
-                factor: Factor::Minutes,
-                delta_fp: 2.7,
-                n: 10,
-                kept: 1.0,
-                reason: "+2.7: more minutes with a teammate out".to_string(),
-            },
-        ],
+        verdict: verdict(24.1, 3.1, &adjustments, &ModelParams::default().verdict),
+        minutes: MinutesOutlook {
+            usual: 30.0,
+            expected: 30.0,
+            bump: false,
+            freed_by: vec![],
+        },
+        adjustments,
     };
     let out = render_scorecard(&[(tonight, vec![proj])], &h);
 
@@ -361,6 +369,12 @@ fn render_scorecard_ignores_negligible_reasons() {
         kept: 1.0,
         reason: reason.to_string(),
     };
+    // The tiny ones are larger in list order and would tie for slot two.
+    let adjustments = vec![
+        adj(Factor::Dvp, -0.04, "-0.0: tiny dvp"),
+        adj(Factor::Pace, 0.049, "+0.0: tiny pace"),
+        adj(Factor::Arena, 0.3, "+0.3: real arena"),
+    ];
     let proj = Projection {
         game: tonight.id,
         player: PlayerId(1),
@@ -369,12 +383,14 @@ fn render_scorecard_ignores_negligible_reasons() {
         projected_fp: 21.3,
         delta: 0.3,
         confidence: Confidence::Medium,
-        // The tiny ones are larger in list order and would tie for slot two.
-        adjustments: vec![
-            adj(Factor::Dvp, -0.04, "-0.0: tiny dvp"),
-            adj(Factor::Pace, 0.049, "+0.0: tiny pace"),
-            adj(Factor::Arena, 0.3, "+0.3: real arena"),
-        ],
+        verdict: verdict(21.3, 0.3, &adjustments, &ModelParams::default().verdict),
+        minutes: MinutesOutlook {
+            usual: 30.0,
+            expected: 30.0,
+            bump: false,
+            freed_by: vec![],
+        },
+        adjustments,
     };
     let out = render_scorecard(&[(tonight, vec![proj])], &h);
     assert!(out.contains("+0.3: real arena"), "{out}");

@@ -11,6 +11,7 @@ pub mod minutes;
 pub mod params;
 pub mod project;
 pub mod stats;
+pub mod verdict;
 
 pub use backtest::{BacktestReport, FactorAblation, backtest, backtest_games, hindsight_outs};
 pub use baseline::{Baseline, baseline};
@@ -21,6 +22,7 @@ pub use history::{History, PlayerGame};
 pub use minutes::{MinutesPlan, expected_minutes};
 pub use params::{Factor, ModelParams};
 pub use project::{Confidence, Projection, project_game};
+pub use verdict::{Call, MinutesOutlook, Note, Verdict, VerdictParams};
 
 /// The position buckets shown on the team strip: guards, forwards, centers.
 /// Most players are listed by ESPN as plain `G`/`F`/`C`, and [`dvp_allowed`]

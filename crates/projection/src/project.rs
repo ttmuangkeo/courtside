@@ -27,6 +27,7 @@ use crate::factors::{Adjustment, Ctx, OppStarterModel, arena, dvp, h2h, pace, us
 use crate::history::History;
 use crate::minutes::{MinutesPlan, expected_minutes};
 use crate::params::{Factor, ModelParams};
+use crate::verdict::{MinutesOutlook, Verdict, verdict};
 
 /// A Minutes adjustment smaller than this (in FP) is omitted: it would read `+0.0`.
 const MIN_MINUTES_DELTA_FP: f64 = 0.05;
@@ -63,6 +64,9 @@ pub struct Projection {
     pub delta: f64,
     pub confidence: Confidence,
     pub adjustments: Vec<Adjustment>,
+    /// Start/sit call, from `projected_fp` and `delta`; confidence never gates it.
+    pub verdict: Verdict,
+    pub minutes: MinutesOutlook,
 }
 
 /// Project every available rotation player of both teams for `game`, as of its tip. See the
@@ -136,15 +140,25 @@ fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Project
     let baseline_fp = c.base.fp();
     let sum: f64 = adjustments.iter().map(|a| a.delta_fp).sum();
     let projected_fp = (baseline_fp + sum).max(0.0);
+    let delta = projected_fp - baseline_fp;
+    let verdict = verdict(projected_fp, delta, &adjustments, &c.params.verdict);
+    let minutes = MinutesOutlook {
+        usual: c.base.minutes,
+        expected: c.expected_minutes,
+        bump: c.expected_minutes - c.base.minutes >= c.params.verdict.bump_minutes,
+        freed_by: plan.sources.clone(),
+    };
     Projection {
         game: c.game.id,
         player: c.player,
         team: c.team,
         baseline_fp,
         projected_fp,
-        delta: projected_fp - baseline_fp,
+        delta,
         confidence: Confidence::of(&c.base, c.expected_minutes),
         adjustments,
+        verdict,
+        minutes,
     }
 }
 
