@@ -10,6 +10,7 @@ use courtside_domain::{
 
 use crate::dto::{GameLookups, InjuryDto, LogLineDto, PlayerPageDto};
 use crate::error::ApiError;
+use crate::routes::parse_id;
 use crate::state::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -18,13 +19,9 @@ pub fn router() -> Router<AppState> {
 
 async fn player_page(
     State(state): State<AppState>,
-    // Parsed by hand so a bad id yields a JSON 400, not axum's text rejection.
     Path(raw): Path<String>,
 ) -> Result<Json<PlayerPageDto>, ApiError> {
-    let id = PlayerId(
-        raw.parse::<i64>()
-            .map_err(|_| ApiError::BadRequest(format!("invalid player id {raw:?}")))?,
-    );
+    let id = PlayerId(parse_id(&raw, "player")?);
     let store = &state.store;
     let now = (state.clock)();
     let since = season_start(nba_game_date(now));
@@ -37,11 +34,12 @@ async fn player_page(
         .map(|t| lookups.team_ref(t));
     let current = store.injury_rows_as_of(now).await?;
     let history = store.injury_history(id).await?;
+    let scoring = ScoringSettings::espn_standard();
     let log = store
         .player_lines(id, since)
         .await?
         .iter()
-        .map(|(game, line)| log_line(&lookups, game, line))
+        .map(|(game, line)| log_line(&lookups, &scoring, game, line))
         .collect();
 
     Ok(Json(PlayerPageDto {
@@ -53,7 +51,12 @@ async fn player_page(
     }))
 }
 
-fn log_line(lookups: &GameLookups, game: &Game, line: &BoxScoreLine) -> LogLineDto {
+fn log_line(
+    lookups: &GameLookups,
+    scoring: &ScoringSettings,
+    game: &Game,
+    line: &BoxScoreLine,
+) -> LogLineDto {
     let home = game.home == line.team;
     let s = line.stats.as_ref();
     LogLineDto {
@@ -76,6 +79,6 @@ fn log_line(lookups: &GameLookups, game: &Game, line: &BoxScoreLine) -> LogLineD
         tpa: s.map(|s| s.tpa),
         ftm: s.map(|s| s.ftm),
         fta: s.map(|s| s.fta),
-        fp: s.map(|s| ScoringSettings::espn_standard().fantasy_points(s)),
+        fp: s.map(|s| scoring.fantasy_points(s)),
     }
 }

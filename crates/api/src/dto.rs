@@ -187,7 +187,7 @@ pub struct SideDto {
     pub last10: RecordDto,
     pub pace: Option<f64>,
     pub pace_games: u32,
-    /// Positions with data, in `PG, SG, SF, PF, C` order.
+    /// Position buckets with data, in `G, F, C` order.
     pub dvp: Vec<DvpDto>,
 }
 
@@ -201,6 +201,7 @@ pub struct RecordDto {
 /// league.
 #[derive(Debug, Clone, Serialize)]
 pub struct DvpDto {
+    /// `G | F | C`: guards, forwards or centers (exact positions are grouped).
     pub position: &'static str,
     /// Percent above (positive) or below the league average.
     pub pct: f64,

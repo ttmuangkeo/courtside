@@ -3,6 +3,7 @@
 //! this handler picks the requested game's card and adds the team strip.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -23,6 +24,7 @@ use crate::dto::{
     SideDto, StripDto,
 };
 use crate::error::ApiError;
+use crate::routes::parse_id;
 use crate::state::{AppState, DayKey};
 
 pub fn router() -> Router<AppState> {
@@ -34,22 +36,18 @@ const LAST_N: i64 = 10;
 
 async fn matchup(
     State(state): State<AppState>,
-    // Parsed by hand so a bad id yields a JSON 400, not axum's text rejection.
     Path(raw): Path<String>,
 ) -> Result<Json<MatchupDto>, ApiError> {
-    let id = raw
-        .parse::<i64>()
-        .map_err(|_| ApiError::BadRequest(format!("invalid game id {raw:?}")))?;
+    let id = parse_id(&raw, "game")?;
     let store = &state.store;
     let game = store.game(GameId(id)).await?.ok_or(ApiError::NotFound)?;
     let now = (state.clock)();
 
-    let cards = day_cards(&state, &game, now).await?;
+    let (cards, history) = day_cards(&state, &game, now).await?;
     let card = cards
         .iter()
         .find(|c| c.game.id == game.id)
         .ok_or_else(|| anyhow::anyhow!("game {id} missing from its day's slate"))?;
-    let (history, _) = state.history.get(store).await?;
 
     let finals_home = store.team_finals(game.home, game.tip_at, LAST_N).await?;
     let finals_away = store.team_finals(game.away, game.tip_at, LAST_N).await?;
@@ -84,7 +82,8 @@ async fn matchup(
     fill_pace_and_dvp(&mut home, &history, game.tip_at, &params);
     fill_pace_and_dvp(&mut away, &history, game.tip_at, &params);
 
-    let report = store.injury_rows_as_of(now.min(game.tip_at)).await?;
+    let as_of = now.min(game.tip_at);
+    let report = store.injury_rows_as_of(as_of).await?;
     let names = PlayerNames::new(&history, store);
     Ok(Json(MatchupDto {
         game: lookups.game_dto(&game),
@@ -96,20 +95,41 @@ async fn matchup(
         },
         outs: names.outs(card, &report).await?,
         projections: names.projections(&card.projections).await?,
-        notes: card.note.iter().cloned().collect(),
+        notes: card
+            .note
+            .as_ref()
+            .map(|_| missing_report_display(as_of))
+            .into_iter()
+            .collect(),
     }))
 }
 
-/// The projected slate for `game`'s date, from the day cache.
+/// The UI's wording of the engine's missing-report note. Built from this
+/// request's as-of instant: the cached card's note carries the instant of the
+/// request that first computed it, and the engine's text is meant for the CLI.
+fn missing_report_display(as_of: DateTime<Utc>) -> String {
+    format!(
+        "No injury report on file as of {} \u{2014} nobody is treated as OUT.",
+        as_of.format("%Y-%m-%d %H:%M UTC")
+    )
+}
+
+/// The projected slate for `game`'s date, from the day cache, and the history
+/// it was projected from.
 async fn day_cards(
     state: &AppState,
     game: &Game,
     now: DateTime<Utc>,
-) -> Result<std::sync::Arc<Vec<GameCard>>, ApiError> {
+) -> Result<(Arc<Vec<GameCard>>, Arc<History>), ApiError> {
     let store = &state.store;
     let date = nba_game_date(game.tip_at);
     let (history, version) = state.history.get(store).await?;
     let games = store.games_on(date).await?;
+    // `now` is deliberately not in the key. It only selects the injury
+    // report as of `min(now, tip)`; with a real clock every snapshot is
+    // observed at or before `now`, so the report can only change when a new
+    // snapshot lands (the latest `observed_at` below) or a game's status
+    // changes (tip passes, game ends), and both of those are in the key.
     let key: DayKey = (
         date,
         version,
@@ -120,7 +140,7 @@ async fn day_cards(
         .days
         .get_or_compute(key, || project_day(store, &history, games, now))
         .await?;
-    Ok(cards)
+    Ok((cards, history))
 }
 
 /// Wins and losses of `team` over `finals` (its recent finished games).

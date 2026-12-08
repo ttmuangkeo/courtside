@@ -1,10 +1,10 @@
 //! `courtside-cli project --date <YYYY-MM-DD> [--json]`: tonight's scorecard.
 //!
-//! Data flow ([`scorecard`]): `Store::games_on` + `Store::history_rows` ->
-//! [`History::build`] -> one opponent-starter fit as of the date's first tip ->
-//! per game, the OUT set from the injury report ([`outs_from_statuses`]) ->
-//! [`project_game`]; then [`render_scorecard`] (or JSON). Read-only: no
-//! migrations, no writes.
+//! Data flow: [`scorecard`] loads the date's games (`Store::games_on`) and the
+//! history ([`load_history`]), then hands both to
+//! [`courtside_scorecard::project_day`] (the same code the web API uses), which
+//! projects every game against the injury report as of `min(now, tip)`; then
+//! [`render_scorecard`] (or JSON). Read-only: no migrations, no writes.
 
 use std::fmt::Write as _;
 

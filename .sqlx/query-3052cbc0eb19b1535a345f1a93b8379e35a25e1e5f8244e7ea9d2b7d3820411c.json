@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.id, t.abbreviation, t.name\n             FROM teams t\n             WHERE (SELECT COUNT(*) FROM games g\n                    WHERE g.game_date >= $1 AND (g.home_id = t.id OR g.away_id = t.id)) >= $2\n             ORDER BY t.abbreviation, t.id",
+  "query": "SELECT t.id, t.abbreviation, t.name\n             FROM teams t\n             WHERE (SELECT COUNT(*) FROM games g\n                    WHERE g.game_date >= $1 AND g.game_date < $2\n                      AND (g.home_id = t.id OR g.away_id = t.id)) >= $3\n             ORDER BY t.abbreviation, t.id",
   "describe": {
     "columns": [
       {
@@ -40,6 +40,7 @@
     "parameters": {
       "Left": [
         "Date",
+        "Date",
         "Int8"
       ]
     },
@@ -49,5 +50,5 @@
       false
     ]
   },
-  "hash": "c66778bc4d5ac6e70608d1f9159d601df65ceaf2776d3dad73dfb4be18239056"
+  "hash": "3052cbc0eb19b1535a345f1a93b8379e35a25e1e5f8244e7ea9d2b7d3820411c"
 }

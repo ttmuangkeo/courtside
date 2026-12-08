@@ -143,35 +143,85 @@ async fn schedule_bad_date_is_400(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../store/migrations")]
-async fn teams_lists_only_teams_with_ten_games_this_season(pool: PgPool) {
+async fn schedule_live_game_with_partial_lines_has_no_score(pool: PgPool) {
     let store = Store::from_pool(pool);
     store
-        .upsert_teams(&[team(1, "AAA"), team(2, "BBB"), team(3, "CCC")])
+        .upsert_teams(&[team(1, "AAA"), team(2, "BBB")])
         .await
         .unwrap();
-    // 10 games between 1 and 2 this season; 3 appears once; a pre-season game
-    // (before Oct 1) does not count toward anyone.
-    let mut games: Vec<Game> = (0..10)
+    store
+        .upsert_games(&[game(
+            100,
+            "2026-12-08T19:00:00Z",
+            1,
+            2,
+            "STATUS_IN_PROGRESS",
+        )])
+        .await
+        .unwrap();
+    store
+        .upsert_box_lines(&[line(100, 10, 1, 20), line(100, 20, 2, 18)])
+        .await
+        .unwrap();
+
+    let (status, v) = get(store, "/api/schedule?date=2026-12-08").await;
+    assert_eq!(status, StatusCode::OK);
+    let g = &v["games"][0];
+    assert_eq!(g["status"], "live");
+    assert!(g["home_score"].is_null());
+    assert!(g["away_score"].is_null());
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn unknown_api_path_is_json_404(pool: PgPool) {
+    let (status, v) = get(Store::from_pool(pool), "/api/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(v["error"].is_string());
+}
+
+/// Ten games for `home` vs `away`, ids from `first_id`: nine in November 2026
+/// plus one at `extra_tip`.
+fn ten_games(first_id: i64, home: i64, away: i64, extra_tip: &str) -> Vec<Game> {
+    let mut games: Vec<Game> = (0..9)
         .map(|i| {
             game(
-                300 + i,
+                first_id + i,
                 &format!("2026-11-{:02}T23:00:00Z", i + 1),
-                1,
-                2,
+                home,
+                away,
                 "STATUS_FINAL",
             )
         })
         .collect();
-    games.push(game(400, "2026-12-01T23:00:00Z", 1, 3, "STATUS_FINAL"));
-    games.extend((0..10).map(|i| {
-        game(
-            500 + i,
-            &format!("2026-09-{:02}T23:00:00Z", i + 1),
-            3,
-            1,
-            "STATUS_FINAL",
-        )
-    }));
+    games.push(game(first_id + 9, extra_tip, home, away, "STATUS_FINAL"));
+    games
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn teams_lists_teams_with_ten_games_in_the_last_365_days(pool: PgPool) {
+    let store = Store::from_pool(pool);
+    store
+        .upsert_teams(&[
+            team(1, "AAA"),
+            team(2, "BBB"),
+            team(3, "CCC"),
+            team(4, "DDD"),
+            team(5, "EEE"),
+            team(6, "FFF"),
+            team(7, "GGG"),
+        ])
+        .await
+        .unwrap();
+    // Today is 2026-12-08 (ET); the window is [2025-12-08, 2026-12-08).
+    let mut games = Vec::new();
+    // AAA/BBB: the tenth game is exactly 365 days ago (ET date 2025-12-08): in.
+    games.extend(ten_games(100, 1, 2, "2025-12-08T23:00:00Z"));
+    // CCC/DDD: the tenth game is 366 days ago (ET date 2025-12-07): out.
+    games.extend(ten_games(200, 3, 4, "2025-12-07T23:00:00Z"));
+    // EEE/FFF: the tenth game is today (ET date 2026-12-08): out.
+    games.extend(ten_games(300, 5, 6, "2026-12-08T23:00:00Z"));
+    // GGG appears once.
+    games.push(game(400, "2026-12-01T23:00:00Z", 1, 7, "STATUS_FINAL"));
     store.upsert_games(&games).await.unwrap();
 
     let (status, v) = get(store, "/api/teams").await;

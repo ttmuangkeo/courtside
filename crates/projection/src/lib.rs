@@ -22,8 +22,10 @@ pub use minutes::{MinutesPlan, expected_minutes};
 pub use params::{Factor, ModelParams};
 pub use project::{Confidence, Projection, project_game};
 
-/// The five exact positions shown on the team strip, in lineup order.
-pub const STRIP_POSITIONS: [courtside_domain::Position; 5] = {
-    use courtside_domain::Position::{C, PF, PG, SF, SG};
-    [PG, SG, SF, PF, C]
+/// The position buckets shown on the team strip: guards, forwards, centers.
+/// Most players are listed by ESPN as plain `G`/`F`/`C`, and [`dvp_allowed`]
+/// counts every guard (PG, SG, G) for `G` and every forward for `F`.
+pub const STRIP_POSITIONS: [courtside_domain::Position; 3] = {
+    use courtside_domain::Position::{C, F, G};
+    [G, F, C]
 };

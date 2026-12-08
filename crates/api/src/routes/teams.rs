@@ -1,19 +1,27 @@
-//! `GET /api/teams`: teams with enough games this season to be real NBA teams.
+//! `GET /api/teams`: teams with enough games in the past year to be real NBA
+//! teams; `GET /api/teams/{id}`: roster and recent results.
 
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use chrono::Days;
 use courtside_domain::{GameId, TeamId, nba_game_date, season_start};
 
 use crate::dto::{GameLookups, InjuryDto, RosterDto, TeamPageDto, TeamRef};
 use crate::error::ApiError;
+use crate::routes::parse_id;
 use crate::state::AppState;
 
 /// How many recent finals the team page lists.
 const RECENT: i64 = 10;
 
-/// Minimum games this season; hides one-off exhibition opponents.
+/// Minimum games in the 365 days before today; hides one-off exhibition
+/// opponents. A rolling window (not "this season") so the list is not empty
+/// for the first weeks of every season.
 const MIN_GAMES: i64 = 10;
+
+/// Length of the `/api/teams` window, in days.
+const WINDOW_DAYS: u64 = 365;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -22,19 +30,20 @@ pub fn router() -> Router<AppState> {
 }
 
 async fn teams(State(state): State<AppState>) -> Result<Json<Vec<TeamRef>>, ApiError> {
-    let since = season_start(nba_game_date((state.clock)()));
-    let teams = state.store.teams_with_games_since(since, MIN_GAMES).await?;
+    let today = nba_game_date((state.clock)());
+    let since = today - Days::new(WINDOW_DAYS);
+    let teams = state
+        .store
+        .teams_with_games_since(since, today, MIN_GAMES)
+        .await?;
     Ok(Json(teams.iter().map(TeamRef::from).collect()))
 }
 
 async fn team_page(
     State(state): State<AppState>,
-    // Parsed by hand so a bad id yields a JSON 400, not axum's text rejection.
     Path(raw): Path<String>,
 ) -> Result<Json<TeamPageDto>, ApiError> {
-    let id = raw
-        .parse::<i64>()
-        .map_err(|_| ApiError::BadRequest(format!("invalid team id {raw:?}")))?;
+    let id = parse_id(&raw, "team")?;
     let store = &state.store;
     let now = (state.clock)();
     let since = season_start(nba_game_date(now));
@@ -61,7 +70,15 @@ async fn team_page(
     let lookups = GameLookups::new(teams.clone(), Vec::new(), scores);
     let recent = finals
         .iter()
-        .filter_map(|g| lookups.team_game(team.id, g))
+        .filter_map(|g| {
+            let row = lookups.team_game(team.id, g);
+            if row.is_none() {
+                // `team_finals` only returns games with a final box, so both
+                // scores should exist; a missing one means a corrupt box.
+                tracing::warn!(game = g.id.0, team = team.id.0, "final without both scores");
+            }
+            row
+        })
         .collect();
 
     Ok(Json(TeamPageDto {

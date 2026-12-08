@@ -6,7 +6,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
-use courtside_api::router_with_clock;
+use courtside_api::{HistoryCache, router_with_clock};
 use courtside_domain::{
     BoxScoreLine, Game, GameId, GameStatus, InjuryReport, InjuryStatus, Player, PlayerId, Position,
     StatLine, Team, TeamId,
@@ -109,7 +109,8 @@ async fn seed(store: &Store, injuries: bool) {
         ])
         .await
         .unwrap();
-    let positions = ["PG", "SG", "SF", "PF", "C"];
+    // Mostly plain G/F like real ESPN data, plus one exact PG/PF.
+    let positions = ["G", "PG", "F", "PF", "C"];
     let players: Vec<Player> = [HOME, AWAY]
         .into_iter()
         .flat_map(|team| {
@@ -277,9 +278,9 @@ async fn matchup_has_strip_with_last10_series_and_dvp(pool: PgPool) {
         .iter()
         .map(|d| d["position"].as_str().unwrap())
         .collect();
-    assert_eq!(positions, ["PG", "SG", "SF", "PF", "C"]);
+    assert_eq!(positions, ["G", "F", "C"]);
     assert!(home["dvp"][0]["pct"].is_f64() && home["dvp"][0]["games"].as_u64().unwrap() > 0);
-    assert_eq!(away["dvp"].as_array().unwrap().len(), 5);
+    assert_eq!(away["dvp"].as_array().unwrap().len(), 3);
 }
 
 #[sqlx::test(migrations = "../store/migrations")]
@@ -317,7 +318,13 @@ async fn matchup_without_injury_report_has_note(pool: PgPool) {
     seed(&store, false).await;
     let (status, v) = get(store, "/api/games/11").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(v["notes"].as_array().unwrap().len(), 1);
+    // Built from this request (as of min(now, tip)), not the engine's text.
+    assert_eq!(
+        v["notes"],
+        serde_json::json!([
+            "No injury report on file as of 2026-12-07 20:00 UTC \u{2014} nobody is treated as OUT."
+        ])
+    );
     assert!(v["outs"].as_array().unwrap().is_empty());
 }
 
@@ -356,4 +363,46 @@ async fn matchup_non_numeric_id_400(pool: PgPool) {
     let (status, v) = get(Store::from_pool(pool), "/api/games/abc").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(v["error"].is_string());
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn matchup_past_game_strip_is_as_of_its_tip(pool: PgPool) {
+    let store = Store::from_pool(pool);
+    seed(&store, true).await;
+    // Final 5 tipped Nov 29: games 5..=10 and tonight are later.
+    let (status, v) = get(store, "/api/games/5").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["game"]["status"], "final");
+    assert_eq!(v["game"]["home_score"], 95);
+    assert_eq!(v["game"]["away_score"], 85);
+
+    let series: Vec<i64> = v["strip"]["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(series, [1, 2, 3, 4]);
+    // Last 10 before the tip: finals 1..=4 plus last season's game 50.
+    let home = &v["strip"]["home"]["last10"];
+    assert_eq!((&home["wins"], &home["losses"]), (&5.into(), &0.into()));
+    let away = &v["strip"]["away"]["last10"];
+    assert_eq!((&away["wins"], &away["losses"]), (&0.into(), &5.into()));
+}
+
+#[sqlx::test(migrations = "../store/migrations")]
+async fn history_cache_reuses_until_a_new_final_box(pool: PgPool) {
+    let store = Store::from_pool(pool);
+    seed(&store, false).await;
+    let cache = HistoryCache::default();
+    let (h1, v1) = cache.get(&store).await.unwrap();
+    let (h2, v2) = cache.get(&store).await.unwrap();
+    assert!(Arc::ptr_eq(&h1, &h2));
+    assert_eq!(v1, v2);
+
+    let done = t("2026-12-08T04:00:00Z");
+    store.mark_final_box(TONIGHT, done).await.unwrap();
+    let (h3, v3) = cache.get(&store).await.unwrap();
+    assert!(!Arc::ptr_eq(&h1, &h3));
+    assert_eq!(v3, Some(done));
 }

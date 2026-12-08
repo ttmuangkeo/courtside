@@ -4,8 +4,9 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use courtside_domain::{Game, GameId, GameStatus, Team, TeamId, Venue, VenueId};
+use courtside_domain::{Game, GameId, Team, TeamId, Venue, VenueId};
 
+use crate::rows::game_from_row;
 use crate::{Result, Store, StoreError};
 
 impl Store {
@@ -26,20 +27,24 @@ impl Store {
     }
 
     /// Teams that appear (home or away, any status) in at least `min_games`
-    /// games dated on or after `since`, ordered by abbreviation. Hides teams
-    /// that only show up in a stray game (e.g. exhibition opponents).
+    /// games dated on or after `since` and strictly before `until`, ordered by
+    /// abbreviation. Hides teams that only show up in a stray game (e.g.
+    /// exhibition opponents).
     pub async fn teams_with_games_since(
         &self,
         since: NaiveDate,
+        until: NaiveDate,
         min_games: i64,
     ) -> Result<Vec<Team>> {
         let rows = sqlx::query!(
             "SELECT t.id, t.abbreviation, t.name
              FROM teams t
              WHERE (SELECT COUNT(*) FROM games g
-                    WHERE g.game_date >= $1 AND (g.home_id = t.id OR g.away_id = t.id)) >= $2
+                    WHERE g.game_date >= $1 AND g.game_date < $2
+                      AND (g.home_id = t.id OR g.away_id = t.id)) >= $3
              ORDER BY t.abbreviation, t.id",
             since,
+            until,
             min_games
         )
         .fetch_all(&self.pool)
@@ -77,14 +82,7 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| Game {
-            id: GameId(r.id),
-            tip_at: r.tip_at,
-            home: TeamId(r.home_id),
-            away: TeamId(r.away_id),
-            venue: r.venue_id.map(VenueId),
-            status: GameStatus::from_espn(&r.status),
-        }))
+        Ok(row.map(|r| game_from_row(r.id, r.tip_at, r.home_id, r.away_id, r.venue_id, &r.status)))
     }
 
     /// Final score per `(game, team)`: the sum of box-score points. Only games
@@ -136,14 +134,7 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|r| Game {
-                id: GameId(r.id),
-                tip_at: r.tip_at,
-                home: TeamId(r.home_id),
-                away: TeamId(r.away_id),
-                venue: r.venue_id.map(VenueId),
-                status: GameStatus::from_espn(&r.status),
-            })
+            .map(|r| game_from_row(r.id, r.tip_at, r.home_id, r.away_id, r.venue_id, &r.status))
             .collect())
     }
 
@@ -171,14 +162,7 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|r| Game {
-                id: GameId(r.id),
-                tip_at: r.tip_at,
-                home: TeamId(r.home_id),
-                away: TeamId(r.away_id),
-                venue: r.venue_id.map(VenueId),
-                status: GameStatus::from_espn(&r.status),
-            })
+            .map(|r| game_from_row(r.id, r.tip_at, r.home_id, r.away_id, r.venue_id, &r.status))
             .collect())
     }
 

@@ -198,11 +198,17 @@ async fn teams_with_games_since_hides_low_count_teams(pool: PgPool) {
     store.upsert_games(&games).await.unwrap();
     // Team 3 has only 2 games; team 2 has 8.
     let teams = store
-        .teams_with_games_since(d("2026-10-22"), 5)
+        .teams_with_games_since(d("2026-10-22"), d("2026-12-08"), 5)
         .await
         .unwrap();
     let abbrs: Vec<_> = teams.iter().map(|t| t.abbreviation.as_str()).collect();
     assert_eq!(abbrs, vec!["AAA", "BBB"]);
+    // `until` is exclusive: dated before Nov 4 (ET), team 1 has only 4 games.
+    let early = store
+        .teams_with_games_since(d("2026-10-22"), d("2026-11-04"), 5)
+        .await
+        .unwrap();
+    assert!(early.is_empty());
 
     let all = store.teams().await.unwrap();
     let abbrs: Vec<_> = all.iter().map(|t| t.abbreviation.as_str()).collect();
