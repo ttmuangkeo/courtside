@@ -6,11 +6,13 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Utc};
 use clap::Parser;
 use courtside_cli::backtest_cmd::{self, InjuryCoverage, Mode};
-use courtside_cli::project_cmd::{missing_report_note, outs_from_statuses, render_scorecard};
+use courtside_cli::project_cmd::{
+    TeamLabels, missing_report_note, outs_from_statuses, render_scorecard,
+};
 use courtside_cli::{Cli, Command};
 use courtside_domain::{
     BoxScoreLine, Game, GameId, GameStatus, InjuryStatus, Player, PlayerId, Position,
-    ScoringSettings, StatLine, TeamId, VenueId,
+    ScoringSettings, StatLine, Team, TeamId, VenueId,
 };
 use courtside_projection::{
     Adjustment, BacktestReport, Call, Confidence, Factor, FactorAblation, History, MinutesOutlook,
@@ -77,6 +79,32 @@ fn line(game: i64, player: i64, team: TeamId, pts: u16) -> BoxScoreLine {
 /// Two final games (Dec 1 and Dec 3, ET dates Nov 30 and Dec 2). Players: 1 Jalen Home (HOME),
 /// 2 Avery Away (AWAY), 3 Traded Guy (`Player.team` is OTHER, but his only line is for HOME, so
 /// as of any later tip he is on HOME), 4 Elsewhere (no lines at all).
+/// Abbreviations for the home and away teams; `OTHER` is deliberately unknown.
+fn labels() -> TeamLabels {
+    TeamLabels::new([
+        Team {
+            id: HOME,
+            abbreviation: "ATL".into(),
+            name: "Atlanta".into(),
+        },
+        Team {
+            id: AWAY,
+            abbreviation: "BOS".into(),
+            name: "Boston".into(),
+        },
+    ])
+}
+
+#[test]
+fn team_labels_fall_back_to_id() {
+    // Proves an unknown team still gets a readable label instead of a panic or blank.
+    let l = labels();
+    assert_eq!(l.team(HOME), "ATL");
+    assert_eq!(l.team(OTHER), "team 99");
+    let g = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    assert_eq!(l.matchup(&g), "BOS @ ATL");
+}
+
 fn history() -> History {
     let games = vec![
         game(1, "2026-12-01T00:30:00Z", GameStatus::Final),
@@ -135,7 +163,7 @@ fn render_scorecard_shows_reasons() {
         },
         adjustments,
     };
-    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h, &labels());
 
     assert!(out.contains("Jalen Home"), "{out}");
     assert!(out.contains("+3.1"), "{out}");
@@ -144,13 +172,13 @@ fn render_scorecard_shows_reasons() {
         "{out}"
     );
     assert!(out.contains("+0.4: plays well in this arena"), "{out}");
-    assert!(out.contains("team 13"), "{out}");
+    assert!(out.contains("┆ ATL "), "{out}");
     assert!(out.contains("High"), "{out}");
     assert!(out.contains("Call"), "{out}");
     assert!(out.contains("START · big night"), "{out}");
     assert!(out.contains("+9 min"), "{out}");
     // Header: the matchup and the ET tip (00:30Z on Dec 8 is 7:30 PM EST on Dec 7).
-    assert!(out.contains("team 7 @ team 13"), "{out}");
+    assert!(out.contains("BOS @ ATL"), "{out}");
     assert!(out.contains("7:30 PM ET"), "{out}");
     // Largest |delta_fp| first.
     let minutes = out.find("+2.7: more minutes").unwrap();
@@ -162,8 +190,8 @@ fn render_scorecard_shows_reasons() {
 fn render_scorecard_game_without_projections() {
     let h = history();
     let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
-    let out = render_scorecard(&[(tonight, vec![])], &h);
-    assert!(out.contains("team 7 @ team 13"), "{out}");
+    let out = render_scorecard(&[(tonight, vec![])], &h, &labels());
+    assert!(out.contains("BOS @ ATL"), "{out}");
     assert!(out.contains("no projections"), "{out}");
 }
 
@@ -196,7 +224,11 @@ fn backtest_cmd_parses_args() {
             to,
             mode,
             json,
+            set,
+            no_ablation,
         } => {
+            assert!(set.is_empty());
+            assert!(!no_ablation);
             assert_eq!(from.to_string(), "2026-12-01");
             assert_eq!(to.to_string(), "2026-12-06");
             assert_eq!(mode, Mode::Asof);
@@ -236,6 +268,49 @@ fn backtest_cmd_parses_args() {
         ])
         .is_err()
     );
+}
+
+#[test]
+fn backtest_set_overrides_parse_and_apply() {
+    // Proves `--set key=value` (repeatable) reaches ModelParams, and that unknown or
+    // non-tunable keys and bad values are rejected at parse time.
+    let args = |extra: &[&str]| {
+        let mut v = vec![
+            "courtside-cli",
+            "backtest",
+            "--from",
+            "2024-10-22",
+            "--to",
+            "2025-04-13",
+            "--mode",
+            "hindsight",
+        ];
+        v.extend_from_slice(extra);
+        Cli::try_parse_from(v)
+    };
+    let cli = args(&[
+        "--set",
+        "k_dvp=40",
+        "--set",
+        "half_life_games=8",
+        "--no-ablation",
+    ])
+    .expect("parses");
+    let Command::Backtest {
+        set, no_ablation, ..
+    } = cli.command
+    else {
+        panic!("expected backtest");
+    };
+    assert!(no_ablation);
+    let params = backtest_cmd::params_with(&set);
+    assert_eq!(params.k_dvp, 40.0);
+    assert_eq!(params.half_life_games, 8.0);
+    assert_eq!(params.k_usage, ModelParams::default().k_usage);
+
+    for bad in ["k_dvp", "k_dvp=abc", "k_dvp=-1", "max_minutes=48", "=3"] {
+        assert!(args(&["--set", bad]).is_err(), "{bad} should be rejected");
+    }
 }
 
 #[test]
@@ -283,6 +358,8 @@ fn render_report_shows_ablation_delta() {
         player_games: 240,
         mae_model: 7.5,
         mae_baseline: 7.9,
+        rmse_model: 9.25,
+        rmse_baseline: 9.75,
         bias_model: -0.25,
         ablation: vec![
             FactorAblation {
@@ -297,8 +374,8 @@ fn render_report_shows_ablation_delta() {
     };
     let out = backtest_cmd::render_report(&report, None);
     for want in [
-        "asof", "12", "240", "7.500", "7.900", "-0.250", "Minutes", "7.800", "+0.300", "Arena",
-        "7.450", "-0.050",
+        "asof", "12", "240", "7.500", "7.900", "9.250", "9.750", "-0.250", "Minutes", "7.800",
+        "+0.300", "Arena", "7.450", "-0.050",
     ] {
         assert!(out.contains(want), "missing {want}: {out}");
     }
@@ -333,15 +410,15 @@ fn injury_coverage_warns_only_when_reports_are_missing() {
 fn missing_report_note_only_for_an_empty_report() {
     let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
     let at = t("2026-12-07T20:00:00Z");
-    let note = missing_report_note(&tonight, at, &HashMap::new()).expect("note");
+    let note = missing_report_note(&tonight, at, &HashMap::new(), &labels()).expect("note");
     assert!(note.contains("no injury report"), "{note}");
-    assert!(note.contains("team 7 @ team 13"), "{note}");
+    assert!(note.contains("BOS @ ATL"), "{note}");
     assert!(note.contains("2026-12-07 20:00 UTC"), "{note}");
 
     let some: HashMap<PlayerId, InjuryStatus> = [(PlayerId(1), InjuryStatus::Questionable)]
         .into_iter()
         .collect();
-    assert_eq!(missing_report_note(&tonight, at, &some), None);
+    assert_eq!(missing_report_note(&tonight, at, &some, &labels()), None);
 }
 
 #[test]
@@ -349,15 +426,12 @@ fn render_scorecard_skips_dead_games() {
     let h = history();
     let postponed = game(4, "2026-12-08T00:30:00Z", GameStatus::Postponed);
     let canceled = game(5, "2026-12-08T03:00:00Z", GameStatus::Canceled);
-    let out = render_scorecard(&[(postponed, vec![]), (canceled, vec![])], &h);
+    let out = render_scorecard(&[(postponed, vec![]), (canceled, vec![])], &h, &labels());
     assert!(
-        out.contains("team 7 @ team 13: postponed - not projected"),
+        out.contains("BOS @ ATL: postponed - not projected"),
         "{out}"
     );
-    assert!(
-        out.contains("team 7 @ team 13: canceled - not projected"),
-        "{out}"
-    );
+    assert!(out.contains("BOS @ ATL: canceled - not projected"), "{out}");
     assert!(!out.contains("Player"), "no table for dead games: {out}");
 }
 
@@ -395,7 +469,7 @@ fn render_scorecard_ignores_negligible_reasons() {
         },
         adjustments,
     };
-    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h, &labels());
     assert!(out.contains("+0.3: real arena"), "{out}");
     assert!(!out.contains("tiny dvp"), "{out}");
     assert!(!out.contains("tiny pace"), "{out}");
@@ -439,7 +513,7 @@ fn render_scorecard_sit_without_bump() {
     let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
     let proj = verdict_projection(20.0, 1.0);
     assert_eq!(proj.verdict.call, Call::Sit);
-    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h, &labels());
     assert!(out.contains("SIT"), "{out}");
     assert!(!out.contains(" min"), "{out}");
 }
@@ -450,6 +524,6 @@ fn render_scorecard_quieter_night_start() {
     let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
     let proj = verdict_projection(40.0, -3.5);
     assert_eq!(proj.verdict.call, Call::Start);
-    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h, &labels());
     assert!(out.contains("START · quieter night"), "{out}");
 }
