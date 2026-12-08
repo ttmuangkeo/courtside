@@ -452,6 +452,7 @@ dependencies = [
  "courtside-espn",
  "courtside-ingest",
  "courtside-projection",
+ "courtside-scorecard",
  "courtside-store",
  "serde_json",
  "sqlx",
@@ -516,6 +517,20 @@ dependencies = [
  "chrono",
  "courtside-domain",
  "serde",
+]
+
+[[package]]
+name = "courtside-scorecard"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "courtside-cli",
+ "courtside-domain",
+ "courtside-projection",
+ "courtside-store",
+ "sqlx",
+ "tokio",
 ]
 
 [[package]]

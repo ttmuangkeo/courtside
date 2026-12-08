@@ -7,14 +7,9 @@ pub mod backtest_cmd;
 mod cli;
 pub mod project_cmd;
 
-use chrono::NaiveDate;
-
 pub use cli::{Cli, Command};
 
-/// Earliest game date loaded into the projection engine's history (before the
-/// start of the 2023-24 season). Shared by `project` and `backtest` so both see
-/// the same history.
-pub const HISTORY_SINCE: NaiveDate = NaiveDate::from_ymd_opt(2023, 10, 1).expect("valid date");
+pub use courtside_scorecard::HISTORY_SINCE;
 
 /// `x` with `decimals` places and an explicit sign; a value that rounds to zero
 /// prints as `+0.0`, never `-0.0`.

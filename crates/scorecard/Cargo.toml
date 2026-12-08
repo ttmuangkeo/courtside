@@ -1,0 +1,21 @@
+[package]
+name = "courtside-scorecard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+courtside-domain.workspace = true
+courtside-projection.workspace = true
+courtside-store.workspace = true
+
+[dev-dependencies]
+courtside-cli = { path = "../cli" }
+sqlx.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
