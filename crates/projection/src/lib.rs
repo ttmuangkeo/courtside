@@ -12,7 +12,7 @@ pub mod params;
 pub mod project;
 pub mod stats;
 
-pub use backtest::{BacktestReport, FactorAblation, backtest, hindsight_outs};
+pub use backtest::{BacktestReport, FactorAblation, backtest, backtest_games, hindsight_outs};
 pub use baseline::{Baseline, baseline};
 pub use factors::{Adjustment, Ctx};
 pub use history::{History, PlayerGame};
