@@ -227,6 +227,35 @@ pub struct ProjectionDto {
     /// `low | medium | high`.
     pub confidence: &'static str,
     pub adjustments: Vec<AdjustmentDto>,
+    pub verdict: VerdictDto,
+    pub minutes: MinutesDto,
+}
+
+/// The start/sit call for one projection.
+#[derive(Debug, Clone, Serialize)]
+pub struct VerdictDto {
+    /// `start | sit`.
+    pub call: &'static str,
+    /// `big_night | quieter_night`, or `null` when the swing is unremarkable.
+    pub note: Option<&'static str>,
+    /// The factor behind the biggest adjustment (same labels as `AdjustmentDto.factor`), or `null`.
+    pub driver: Option<&'static str>,
+}
+
+/// Usual vs expected minutes, and the OUT teammates whose minutes were freed.
+#[derive(Debug, Clone, Serialize)]
+pub struct MinutesDto {
+    pub usual: f64,
+    pub expected: f64,
+    /// Expected minutes are well above the usual.
+    pub bump: bool,
+    pub freed_by: Vec<FreedDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FreedDto {
+    pub player: PlayerRef,
+    pub minutes: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]

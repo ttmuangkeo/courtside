@@ -233,6 +233,24 @@ async fn matchup_projections_equal_project_day(pool: PgPool) {
         );
         assert!(g["player"]["name"].as_str().unwrap().starts_with("Player "));
         assert!(g["player"]["position"].is_string());
+        let call = if w.verdict.call == courtside_projection::Call::Start {
+            "start"
+        } else {
+            "sit"
+        };
+        assert_eq!(g["verdict"]["call"], call);
+        let note = &g["verdict"]["note"];
+        assert!(note.is_null() || note == "big_night" || note == "quieter_night");
+        assert!(g["verdict"]["driver"].is_null() || g["verdict"]["driver"].is_string());
+        assert_close(&g["minutes"]["usual"], w.minutes.usual);
+        assert_close(&g["minutes"]["expected"], w.minutes.expected);
+        assert_eq!(g["minutes"]["bump"], w.minutes.bump);
+        let freed = g["minutes"]["freed_by"].as_array().unwrap();
+        assert_eq!(freed.len(), w.minutes.freed_by.len());
+        for f in freed {
+            assert!(f["player"]["name"].is_string());
+            assert!(f["minutes"].is_f64());
+        }
     }
     let adj = &got
         .iter()

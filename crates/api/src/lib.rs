@@ -7,9 +7,9 @@ mod routes;
 mod state;
 
 pub use dto::{
-    AdjustmentDto, DvpDto, GameDto, InjuryDto, LogLineDto, MatchupDto, OutDto, PlayerPageDto,
-    PlayerRef, ProjectionDto, RecordDto, RosterDto, ScheduleDto, SideDto, StripDto, TeamGameDto,
-    TeamPageDto, TeamRef, VenueDto,
+    AdjustmentDto, DvpDto, FreedDto, GameDto, InjuryDto, LogLineDto, MatchupDto, MinutesDto,
+    OutDto, PlayerPageDto, PlayerRef, ProjectionDto, RecordDto, RosterDto, ScheduleDto, SideDto,
+    StripDto, TeamGameDto, TeamPageDto, TeamRef, VenueDto, VerdictDto,
 };
 pub use error::ApiError;
 pub use state::{AppState, Clock, DayCache, DayKey, HistoryCache};

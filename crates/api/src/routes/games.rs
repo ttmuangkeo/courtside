@@ -13,15 +13,15 @@ use courtside_domain::{
     Game, GameId, InjuryStatus, PlayerId, Position, TeamId, nba_game_date, season_start,
 };
 use courtside_projection::{
-    Adjustment, Confidence, Factor, History, ModelParams, Projection, STRIP_POSITIONS, dvp_allowed,
-    league_pace, team_pace,
+    Adjustment, Call, Confidence, Factor, History, ModelParams, Note, Projection, STRIP_POSITIONS,
+    dvp_allowed, league_pace, team_pace,
 };
 use courtside_scorecard::{GameCard, project_day};
 use courtside_store::{InjuryRow, Store};
 
 use crate::dto::{
-    AdjustmentDto, DvpDto, GameLookups, MatchupDto, OutDto, PlayerRef, ProjectionDto, RecordDto,
-    SideDto, StripDto,
+    AdjustmentDto, DvpDto, FreedDto, GameLookups, MatchupDto, MinutesDto, OutDto, PlayerRef,
+    ProjectionDto, RecordDto, SideDto, StripDto, VerdictDto,
 };
 use crate::error::ApiError;
 use crate::routes::parse_id;
@@ -234,6 +234,13 @@ impl<'a> PlayerNames<'a> {
     async fn projections(&self, ps: &[Projection]) -> Result<Vec<ProjectionDto>, ApiError> {
         let mut out = Vec::with_capacity(ps.len());
         for p in ps {
+            let mut freed_by = Vec::with_capacity(p.minutes.freed_by.len());
+            for &(id, minutes) in &p.minutes.freed_by {
+                freed_by.push(FreedDto {
+                    player: self.player_ref(id).await?,
+                    minutes,
+                });
+            }
             out.push(ProjectionDto {
                 player: self.player_ref(p.player).await?,
                 team_id: p.team.0,
@@ -242,6 +249,23 @@ impl<'a> PlayerNames<'a> {
                 delta: p.delta,
                 confidence: confidence_label(p.confidence),
                 adjustments: p.adjustments.iter().map(adjustment_dto).collect(),
+                verdict: VerdictDto {
+                    call: match p.verdict.call {
+                        Call::Start => "start",
+                        Call::Sit => "sit",
+                    },
+                    note: p.verdict.note.map(|n| match n {
+                        Note::BigNight => "big_night",
+                        Note::QuieterNight => "quieter_night",
+                    }),
+                    driver: p.verdict.driver.map(factor_label),
+                },
+                minutes: MinutesDto {
+                    usual: p.minutes.usual,
+                    expected: p.minutes.expected,
+                    bump: p.minutes.bump,
+                    freed_by,
+                },
             });
         }
         Ok(out)
