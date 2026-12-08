@@ -3,10 +3,12 @@ mod support;
 use std::collections::HashSet;
 
 use chrono::{DateTime, Duration, Utc};
-use courtside_domain::{Game, GameId, PlayerId, ScoringSettings, StatLine, TeamId};
+use courtside_domain::{Game, GameId, PlayerId, Position, ScoringSettings, StatLine, TeamId};
 use courtside_projection::factors::{arena::arena, dvp::dvp, h2h::h2h, pace::pace};
 use courtside_projection::stats::shrink;
-use courtside_projection::{Adjustment, Baseline, Ctx, Factor, History, ModelParams};
+use courtside_projection::{
+    Adjustment, Baseline, Ctx, Factor, History, ModelParams, dvp_allowed, league_pace, team_pace,
+};
 use support::{League, stat};
 
 const RATE: f64 = 1.0;
@@ -572,4 +574,45 @@ fn dvp_unknown_position_is_none() {
     let target = lg.game(a, b, &tip(100));
     let h = build(&lg);
     assert!(with_ctx(&h, target, x, a, b, RATE, dvp).is_none());
+}
+
+// ---------------------------------------------------------------- team strip helpers
+
+#[test]
+fn team_pace_matches_pace_factor_inputs() {
+    let PaceWorld {
+        h,
+        target,
+        a,
+        b,
+        a1,
+    } = pace_world();
+    let adj = with_ctx(&h, target, a1, a, b, RATE, pace).unwrap();
+    let as_of = h.game(target).unwrap().tip_at;
+    let (p, n) = team_pace(&h, a, as_of, &params()).unwrap();
+    assert_eq!(n, adj.n);
+    assert!((p - 110.0).abs() < 1e-9, "{p}");
+    let lp = league_pace(&h, as_of, &params()).unwrap();
+    assert!((lp - 100.0).abs() < 1e-9, "{lp}");
+}
+
+#[test]
+fn league_pace_none_without_games() {
+    let h = build(&League::new());
+    assert!(league_pace(&h, t0(), &params()).is_none());
+}
+
+#[test]
+fn dvp_allowed_matches_dvp_reason() {
+    let w = dvp_world(false);
+    let adj = with_ctx(&w.h, w.target, w.a_center, w.a, w.b, RATE, dvp).unwrap();
+    let as_of = w.h.game(w.target).unwrap().tip_at;
+    let (raw, n) = dvp_allowed(&w.h, w.b, Position::C, as_of, &params()).unwrap();
+    assert_eq!(n, adj.n);
+    assert!((raw - (1.2 / 1.05 - 1.0)).abs() < 1e-9, "{raw}");
+    assert!(
+        adj.reason.contains(&format!("{:.0}%", (raw * 100.0).abs())),
+        "{}",
+        adj.reason
+    );
 }
