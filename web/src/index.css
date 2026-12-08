@@ -153,3 +153,160 @@ button {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+
+:root {
+  --over: #1a7f45;
+  --under: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --over: #4cc27f;
+    --under: #ff7b72;
+  }
+}
+
+.over {
+  color: var(--over);
+}
+
+.under {
+  color: var(--under);
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+h2 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+h3 {
+  font-size: 0.9rem;
+  margin: 0.5rem 0;
+}
+
+.matchup-head h1 {
+  margin-bottom: 0.25rem;
+}
+
+.matchup-head p {
+  margin: 0;
+}
+
+.banner {
+  margin: 1rem 0 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+
+.sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.side {
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.side dl {
+  margin: 0;
+}
+
+.side dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.side dd {
+  margin: 0;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.dvp-chip {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.row.out {
+  flex-wrap: wrap;
+}
+
+.proj-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.proj-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding-left: 0.75rem;
+}
+
+.proj-name {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.proj-toggle {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  border: 0;
+  background: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.proj-delta {
+  font-weight: 700;
+}
+
+.proj-conf {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.adjustments {
+  margin: 0;
+  padding: 0.5rem 0.75rem 0.75rem 1.5rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+.adjustments[hidden] {
+  display: none;
+}

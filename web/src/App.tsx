@@ -1,4 +1,5 @@
 import { Link, Route, Routes } from 'react-router'
+import Matchup from './pages/Matchup'
 import Schedule from './pages/Schedule'
 import Teams from './pages/Teams'
 
@@ -20,7 +21,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Schedule />} />
           <Route path="/day/:date" element={<Schedule />} />
-          <Route path="/games/:id" element={<Placeholder name="Matchup" />} />
+          <Route path="/games/:id" element={<Matchup />} />
           <Route path="/teams" element={<Teams />} />
           <Route path="/teams/:id" element={<Placeholder name="Team" />} />
           <Route path="/players/:id" element={<Placeholder name="Player" />} />

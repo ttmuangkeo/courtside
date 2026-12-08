@@ -46,7 +46,7 @@ export interface Schedule {
   games: Game[]
 }
 
-export interface Record {
+export interface WinLoss {
   wins: number
   losses: number
 }
@@ -59,7 +59,7 @@ export interface Dvp {
 
 export interface Side {
   team: TeamRef
-  last10: Record
+  last10: WinLoss
   pace: number | null
   pace_games: number
   dvp: Dvp[]
