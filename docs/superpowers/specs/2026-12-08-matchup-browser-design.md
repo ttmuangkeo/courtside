@@ -34,7 +34,9 @@ It is the first cut of the parent spec's Phase 3 (API) and Phase 4 (PWA), narrow
 3. **Team page:** roster (name, position, current injury status) and recent games with results.
 4. **Player page:** team, position, current injury status and its history, and a recent game log (minutes,
    the box-score stats, fantasy points under ESPN standard scoring).
-5. Every team and player name on any page links to its page.
+5. Every team and player name on any page links to its page. **Deviation (as built):** rows that are already a
+   whole-row link to a game (schedule rows, season-series rows, the team page's recent games) don't nest team
+   links inside them; the matchup page, one tap away, links both teams.
 6. Works well on a phone first, desktop second.
 
 ## 3. Non-goals (this slice)
@@ -117,8 +119,10 @@ The player page's "team" uses the same rule. A real ESPN roster feed is out of s
 **Season boundary and game types (my call):** "this season" = games on or after 1 October of the season's
 start year. Nothing stores a season type, so preseason / All-Star / NBA Cup / playoff games are all included,
 matching what the engine already uses (and keeping API output equal to the CLI's). `/api/teams` lists only
-teams with at least 10 games this season, which hides All-Star and exhibition opponents. Filtering by season
-type needs a schema change plus a re-backfill and is a later slice.
+teams with at least 10 games in the rolling 365 days before today (`game_date >= today − 365 days` and
+`< today`), which hides All-Star and exhibition opponents; a rolling window rather than "this season" so the
+list is not empty for the first weeks of every season. Filtering by season type needs a schema change plus a
+re-backfill and is a later slice.
 
 ### 7.3 Team strip
 
@@ -128,8 +132,10 @@ Computed from final box scores before the game's tip (as-of, so past games show 
 - **Pace:** each team's recent possessions per game, and league average, using the same estimate and window
   the engine's pace factor uses (expose it from `factors::pace` rather than re-deriving).
 - **Season series:** this season's final games between the two teams, with scores.
-- **Defense by position:** for each team, FP allowed per position group relative to league average, using the
-  engine's DvP computation (expose it from `factors::dvp`); shown as e.g. `PG +8%`, `C −5%`.
+- **Defense by position:** for each team, FP allowed per position group (G, F, C) relative to league average,
+  using the engine's DvP computation (expose it from `factors::dvp`); shown as e.g. `G +8%`, `C −5%`. Groups,
+  not exact positions: most players are listed by ESPN as plain `G`/`F`/`C`, so exact-position buckets were
+  nearly always empty on real data.
 
 ### 7.4 Caching
 

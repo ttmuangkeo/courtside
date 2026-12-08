@@ -25,7 +25,7 @@ oxlint.
 - All endpoints are `GET`, return JSON with snake_case fields and live under `/api`. Unknown id → 404, malformed date or id → 400, store failure → 500 (logged with `tracing::error!`).
 - Dates are NBA game days (ET, `courtside_domain::nba_game_date`), formatted `YYYY-MM-DD`.
 - "This season" means `game_date >= season_start(date)`, where the season starts on 1 October of the year the season began.
-- Preseason, All-Star, Cup and playoff games are all included. `/api/teams` lists only teams with **≥ 10 games** this season.
+- Preseason, All-Star, Cup and playoff games are all included. `/api/teams` lists only teams with **≥ 10 games** in the 365 days before today (`[today − 365 days, today)`; amended in the final review so the list is not empty early in a season).
 - Fantasy points use `ScoringSettings::espn_standard()`.
 - The matchup endpoint's projections must equal `courtside-cli project` for the same date and instant.
 - Every projection shown carries its adjustments (factor, `delta_fp`, `n`, reason).
@@ -80,7 +80,7 @@ oxlint.
   - `courtside_projection::team_pace(h: &History, team: TeamId, as_of: DateTime<Utc>, params: &ModelParams) -> Option<(f64, u32)>`: the existing private fn, lifted out of `Ctx`.
   - `courtside_projection::league_pace(h: &History, as_of: DateTime<Utc>, params: &ModelParams) -> Option<f64>`
   - `courtside_projection::dvp_allowed(h: &History, defense: TeamId, pos: Position, as_of: DateTime<Utc>, params: &ModelParams) -> Option<(f64, u32)>`: returns `(raw, n_opp_games)`, where `raw = Allowed / League − 1`, unshrunk.
-  - `courtside_projection::STRIP_POSITIONS: [Position; 5] = [PG, SG, SF, PF, C]`
+  - `courtside_projection::STRIP_POSITIONS: [Position; 3] = [G, F, C]` (amended in the final review: real ESPN positions are mostly plain G/F/C; `dvp_allowed` groups PG/SG/G and SF/PF/F)
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -185,7 +185,7 @@ git commit -m "refactor: move scorecard pipeline into courtside-scorecard for CL
 **Interfaces:**
 - Produces (`impl Store`, all `-> Result<_>`):
   - `teams(&self) -> Vec<Team>`, ordered by abbreviation
-  - `teams_with_games_since(&self, since: NaiveDate, min_games: i64) -> Vec<Team>`: teams appearing as home or away in at least `min_games` games with `game_date >= since`, any status; ordered by abbreviation
+  - `teams_with_games_since(&self, since: NaiveDate, until: NaiveDate, min_games: i64) -> Vec<Team>`: teams appearing as home or away in at least `min_games` games with `since <= game_date < until`, any status; ordered by abbreviation (`until` added in the final review)
   - `venues(&self) -> Vec<Venue>`
   - `game(&self, id: GameId) -> Option<Game>`
   - `team_scores(&self, games: &[GameId]) -> HashMap<(GameId, TeamId), u32>`: `SUM(pts)` per team, **only for games with `final_box_at IS NOT NULL`**
@@ -291,7 +291,7 @@ git commit -m "feat(store): player, injury and roster read queries"
     - `VenueDto { name: String, city: Option<String> }`
     - `GameDto { id: i64, date: NaiveDate, tip_at: DateTime<Utc>, status: &'static str, venue: Option<VenueDto>, home: TeamRef, away: TeamRef, home_score: Option<u32>, away_score: Option<u32> }`. `status` is one of `scheduled | live | final | postponed | canceled | delayed | other`; `InProgress`, `Halftime` and `EndOfPeriod` map to `live`. Scores are present only when `team_scores` has them.
     - `ScheduleDto { date, prev_date, next_date, games: Vec<GameDto> }`
-- Routes: `GET /api/schedule?date=YYYY-MM-DD` (if absent, the date is `nba_game_date(clock())`) and `GET /api/teams` (`teams_with_games_since(season_start(today), 10)` → `Vec<TeamRef>`).
+- Routes: `GET /api/schedule?date=YYYY-MM-DD` (if absent, the date is `nba_game_date(clock())`) and `GET /api/teams` (`teams_with_games_since(today − 365 days, today, 10)` → `Vec<TeamRef>`).
 
 - [ ] **Step 1: Write the failing tests** (`crates/api/tests/schedule.rs`, via `router_with_clock` with a fixed clock and the `get` helper from `api.rs`)
 
@@ -335,7 +335,7 @@ git commit -m "feat(api): app state, caches, schedule and teams endpoints"
   - `MatchupDto { game: GameDto, strip: StripDto, outs: Vec<OutDto>, projections: Vec<ProjectionDto>, notes: Vec<String> }`
   - `StripDto { home: SideDto, away: SideDto, league_pace: Option<f64>, series: Vec<GameDto> }`
   - `SideDto { team: TeamRef, last10: RecordDto { wins: u32, losses: u32 }, pace: Option<f64>, pace_games: u32, dvp: Vec<DvpDto> }`
-  - `DvpDto { position: &'static str /* "PG".."C" */, pct: f64 /* raw × 100 */, games: u32 }`
+  - `DvpDto { position: &'static str /* "G" | "F" | "C" */, pct: f64 /* raw × 100 */, games: u32 }`
   - `OutDto { player: PlayerRef, team_id: i64, status: String /* InjuryStatus::as_str */, comment: Option<String> }`
   - `ProjectionDto { player: PlayerRef, team_id: i64, baseline_fp: f64, projected_fp: f64, delta: f64, confidence: "low"|"medium"|"high", adjustments: Vec<AdjustmentDto> }`
   - `AdjustmentDto { factor: &'static str, delta_fp: f64, n: u32, reason: String }`. `factor` is one of `minutes | usage | dvp | opp_starter_out | pace | head_to_head | arena`.
@@ -350,7 +350,7 @@ git commit -m "feat(api): app state, caches, schedule and teams endpoints"
 - [ ] **Step 1: Write the failing tests** (seed as in `crates/scorecard/tests/project_day.rs`)
 
 - `matchup_projections_equal_project_day`: with a fixed clock, each `ProjectionDto`'s `(player.id, projected_fp, delta, adjustments.len())` equals the corresponding entry from `courtside_scorecard::project_day` for the same date and `now`. Task 2 already pins `project_day` to the CLI, so this closes the CLI = API chain without a dev-dependency on the CLI.
-- `matchup_has_strip_with_last10_series_and_dvp`: `strip.home.last10.wins + losses <= 10`; `strip.series` lists only this season's earlier meetings; `strip.home.dvp.len() == 5` with positions `["PG","SG","SF","PF","C"]` where data exists.
+- `matchup_has_strip_with_last10_series_and_dvp`: `strip.home.last10.wins + losses <= 10`; `strip.series` lists only this season's earlier meetings; `strip.home.dvp.len() == 3` with positions `["G","F","C"]` where data exists.
 - `matchup_lists_outs_with_status_and_comment`: an `Out` player with the comment "Left knee" appears in `outs` with `status == "Out"` and `comment == "Left knee"`, and not in `projections`.
 - `matchup_without_injury_report_has_note` (Review Focus 2): no snapshots on file gives 200 with `notes.len() == 1`.
 - `matchup_postponed_game_has_no_projections` (Review Focus 3): gives 200, `game.status == "postponed"` and `projections == []`.
@@ -478,7 +478,7 @@ git commit -m "feat(web): router, API client, schedule and teams pages"
 - Layout, top to bottom:
   - header (teams, time and status, venue)
   - notes banner
-  - `TeamStrip`: last-10 `W-L`; pace vs. league; DvP as chips like `PG +8%`, showing the two highest and two lowest per side; season series results
+  - `TeamStrip`: last-10 `W-L`; pace vs. league; DvP as chips like `G +8%`, showing every position group sorted by pct, highest first; season series results
   - OUT list
   - projections
 
@@ -488,7 +488,7 @@ git commit -m "feat(web): router, API client, schedule and teams pages"
 
 - `matchup ranks projections and colors over/under`: the fixture has deltas +3.8 and −2.6. They render in that order; the first row has class `over` and the second `under`.
 - `projection row expands to show every adjustment with reason and n`: clicking the row sets `aria-expanded="true"` and shows each `reason` text and `n`.
-- `matchup shows team strip`: last-10 `7-3`, a DvP chip `PG +8%`, and series rows are visible.
+- `matchup shows team strip`: last-10 `7-3`, a DvP chip `G +8%`, and series rows are visible.
 - `matchup shows OUT list with status and comment`.
 - `matchup shows engine note as banner` (Review Focus 2).
 - `postponed matchup says not projected` (Review Focus 3): `status: "postponed"` with `projections: []` shows "Postponed — not projected".

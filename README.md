@@ -81,8 +81,11 @@ The React app in `web/` reads the service's read-only JSON API.
    cargo run -p courtside
    ```
 
-   The service also runs the ESPN poller, so don't run it beside the Docker
-   Compose service against the same database unless you mean to.
+   If the Docker Compose stack is running, skip this step: Vite's default
+   proxy target is that service. The Compose app already holds
+   `127.0.0.1:8080`, so `cargo run -p courtside` cannot bind the port; the
+   conflict is the port, not only the shared database (the service also runs
+   the ESPN poller, so two of them against one database would both poll).
 
 2. In another terminal, start the dev server:
 
