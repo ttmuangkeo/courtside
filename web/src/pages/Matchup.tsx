@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { getMatchup, type Game } from '../api'
 import ProjectionRow from '../components/ProjectionRow'
 import { ErrorState, Loading } from '../components/States'
+import TeamLink from '../components/TeamLink'
 import TeamStrip from '../components/TeamStrip'
 
 function statusLine(game: Game) {
@@ -30,14 +31,13 @@ export default function Matchup() {
   if (query.isError) return <ErrorState error={query.error} onRetry={() => query.refetch()} />
 
   const { game, strip, outs, projections, notes } = query.data
-  const abbr = (teamId: number) =>
-    teamId === strip.home.team.id ? strip.home.team.abbreviation : strip.away.team.abbreviation
+  const team = (teamId: number) => (teamId === strip.home.team.id ? strip.home.team : strip.away.team)
 
   return (
     <>
       <header className="matchup-head">
         <h1>
-          {game.away.abbreviation} @ {game.home.abbreviation}
+          <TeamLink team={game.away} /> @ <TeamLink team={game.home} />
         </h1>
         <p className="muted">
           {game.date} · {statusLine(game)}
@@ -57,7 +57,7 @@ export default function Matchup() {
             {outs.map((o) => (
               <li key={o.player.id} className="row out">
                 <Link to={`/players/${o.player.id}`}>{o.player.name}</Link>
-                <span className="abbr">{abbr(o.team_id)}</span>
+                <TeamLink team={team(o.team_id)} className="abbr" />
                 <span>{o.status}</span>
                 {o.comment && <span className="muted">{o.comment}</span>}
               </li>
@@ -70,7 +70,7 @@ export default function Matchup() {
           <h2>Projections</h2>
           <ul className="list">
             {projections.map((p) => (
-              <ProjectionRow key={p.player.id} row={p} abbr={abbr(p.team_id)} />
+              <ProjectionRow key={p.player.id} row={p} team={team(p.team_id)} />
             ))}
           </ul>
         </section>

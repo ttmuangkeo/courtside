@@ -55,6 +55,23 @@ describe('Matchup', () => {
     expect(text(series)).toContain('2026-11-20')
   })
 
+  it('links both teams to their pages', async () => {
+    await open()
+    const hrefs = (name: string) =>
+      screen.getAllByRole('link', { name }).map((a) => a.getAttribute('href'))
+    expect(hrefs('BOS').every((h) => h === '/teams/2')).toBe(true)
+    expect(hrefs('NYK').every((h) => h === '/teams/18')).toBe(true)
+    const header = screen.getByRole('heading', { name: 'NYK @ BOS' })
+    expect(within(header).getByRole('link', { name: 'NYK' }).getAttribute('href')).toBe('/teams/18')
+    expect(within(header).getByRole('link', { name: 'BOS' }).getAttribute('href')).toBe('/teams/2')
+    const strip = screen.getByRole('region', { name: 'NYK' })
+    expect(within(strip).getByRole('link', { name: 'NYK' }).getAttribute('href')).toBe('/teams/18')
+    const brunson = screen.getByRole('link', { name: 'Jalen Brunson' }).closest('li')!
+    expect(within(brunson).getByRole('link', { name: 'NYK' }).getAttribute('href')).toBe('/teams/18')
+    const holiday = screen.getByRole('link', { name: 'Jrue Holiday' }).closest('li')!
+    expect(within(holiday).getByRole('link', { name: 'BOS' }).getAttribute('href')).toBe('/teams/2')
+  })
+
   it('shows OUT list with status and comment', async () => {
     await open()
     const item = screen.getByRole('link', { name: 'Jrue Holiday' }).closest('li')!

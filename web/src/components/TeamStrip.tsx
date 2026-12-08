@@ -1,6 +1,7 @@
 import { Link } from 'react-router'
 import type { Dvp, Side, Strip } from '../api'
 import { signedPct } from '../format'
+import TeamLink from './TeamLink'
 
 /** The two highest and two lowest, without repeats. */
 function extremes(dvp: Dvp[]): Dvp[] {
@@ -17,7 +18,9 @@ function SideColumn({ side, leaguePace }: { side: Side; leaguePace: number | nul
   }
   return (
     <section className="side" aria-label={side.team.abbreviation}>
-      <h3>{side.team.abbreviation}</h3>
+      <h3>
+        <TeamLink team={side.team} />
+      </h3>
       <dl>
         <dt>Last 10</dt>
         <dd>

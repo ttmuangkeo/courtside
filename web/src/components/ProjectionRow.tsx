@@ -1,9 +1,10 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
-import type { ProjectionRow as Projection } from '../api'
+import type { ProjectionRow as Projection, TeamRef } from '../api'
 import { signed } from '../format'
+import TeamLink from './TeamLink'
 
-export default function ProjectionRow({ row, abbr }: { row: Projection; abbr: string }) {
+export default function ProjectionRow({ row, team }: { row: Projection; team: TeamRef }) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
   const tone = row.delta >= 0 ? 'over' : 'under'
@@ -14,7 +15,7 @@ export default function ProjectionRow({ row, abbr }: { row: Projection; abbr: st
         <Link to={`/players/${row.player.id}`} className="proj-name">
           {row.player.name}
         </Link>
-        <span className="abbr">{abbr}</span>
+        <TeamLink team={team} className="abbr" />
         <button
           type="button"
           className={`proj-toggle ${tone}`}
