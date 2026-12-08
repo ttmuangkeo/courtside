@@ -3,7 +3,10 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, NaiveDate, Utc};
-use courtside_domain::{Game, GameId, GameStatus, Team, TeamId, Venue, VenueId, nba_game_date};
+use courtside_domain::{
+    Game, GameId, GameStatus, InjuryStatus, Player, Team, TeamId, Venue, VenueId, nba_game_date,
+};
+use courtside_store::InjuryRow;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -28,6 +31,16 @@ pub struct PlayerRef {
     pub id: i64,
     pub name: String,
     pub position: Option<String>,
+}
+
+impl From<&Player> for PlayerRef {
+    fn from(p: &Player) -> Self {
+        Self {
+            id: p.id.0,
+            name: p.name.clone(),
+            position: p.position.map(|pos| pos.as_str().to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +116,26 @@ impl GameLookups {
                 abbreviation: id.0.to_string(),
                 name: id.0.to_string(),
             })
+    }
+
+    /// `game` from `team`'s side; `None` when either score is unknown.
+    pub fn team_game(&self, team: TeamId, game: &Game) -> Option<TeamGameDto> {
+        let opp = if game.home == team {
+            game.away
+        } else {
+            game.home
+        };
+        let team_score = *self.scores.get(&(game.id, team))?;
+        let opp_score = *self.scores.get(&(game.id, opp))?;
+        Some(TeamGameDto {
+            game_id: game.id.0,
+            date: nba_game_date(game.tip_at),
+            opponent: self.team_ref(opp),
+            home: game.home == team,
+            team_score,
+            opp_score,
+            result: if team_score > opp_score { "W" } else { "L" },
+        })
     }
 
     pub fn game_dto(&self, game: &Game) -> GameDto {
@@ -202,4 +235,100 @@ pub struct AdjustmentDto {
     pub delta_fp: f64,
     pub n: u32,
     pub reason: String,
+}
+
+/// One injury snapshot.
+#[derive(Debug, Clone, Serialize)]
+pub struct InjuryDto {
+    /// ESPN spelling, e.g. `Out`.
+    pub status: String,
+    pub comment: Option<String>,
+    pub observed_at: DateTime<Utc>,
+}
+
+impl From<&InjuryRow> for InjuryDto {
+    fn from(r: &InjuryRow) -> Self {
+        Self {
+            status: r.status.as_str(),
+            comment: r.comment.clone(),
+            observed_at: r.observed_at,
+        }
+    }
+}
+
+impl InjuryDto {
+    /// The current injury to show: `None` when there is no snapshot or the
+    /// player is listed as Active.
+    pub fn current(row: Option<&InjuryRow>) -> Option<Self> {
+        row.filter(|r| r.status != InjuryStatus::Active)
+            .map(Self::from)
+    }
+}
+
+/// `GET /api/teams/{id}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamPageDto {
+    pub team: TeamRef,
+    /// Ordered by player name.
+    pub roster: Vec<RosterDto>,
+    /// The last 10 finals, newest first.
+    pub recent: Vec<TeamGameDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RosterDto {
+    pub player: PlayerRef,
+    /// `None` when there is no snapshot or the latest status is Active.
+    pub injury: Option<InjuryDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamGameDto {
+    pub game_id: i64,
+    pub date: NaiveDate,
+    pub opponent: TeamRef,
+    pub home: bool,
+    pub team_score: u32,
+    pub opp_score: u32,
+    /// `W | L`.
+    pub result: &'static str,
+}
+
+/// `GET /api/players/{id}`.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlayerPageDto {
+    pub player: PlayerRef,
+    /// Current team; `None` when the player is on no roster.
+    pub team: Option<TeamRef>,
+    pub injury: Option<InjuryDto>,
+    /// Newest first.
+    pub injury_history: Vec<InjuryDto>,
+    /// This season's final games, newest first.
+    pub log: Vec<LogLineDto>,
+}
+
+/// One game in a player's log. Stat fields are `None` on DNP lines.
+#[derive(Debug, Clone, Serialize)]
+pub struct LogLineDto {
+    pub game_id: i64,
+    pub date: NaiveDate,
+    pub opponent: TeamRef,
+    pub home: bool,
+    pub started: bool,
+    pub dnp: Option<String>,
+    pub minutes: Option<u16>,
+    pub pts: Option<u16>,
+    pub reb: Option<u16>,
+    pub ast: Option<u16>,
+    pub stl: Option<u16>,
+    pub blk: Option<u16>,
+    pub tov: Option<u16>,
+    pub fgm: Option<u16>,
+    pub fga: Option<u16>,
+    pub tpm: Option<u16>,
+    pub tpa: Option<u16>,
+    pub ftm: Option<u16>,
+    pub fta: Option<u16>,
+    /// ESPN standard fantasy points.
+    pub fp: Option<f64>,
 }

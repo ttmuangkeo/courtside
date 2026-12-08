@@ -6,6 +6,7 @@ use axum::Router;
 use crate::state::AppState;
 
 mod games;
+mod players;
 mod schedule;
 mod teams;
 
@@ -13,6 +14,7 @@ mod teams;
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(games::router())
+        .merge(players::router())
         .merge(schedule::router())
         .merge(teams::router())
 }
