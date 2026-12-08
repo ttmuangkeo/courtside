@@ -426,11 +426,15 @@ dependencies = [
 name = "courtside-api"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "chrono",
  "courtside-domain",
+ "courtside-projection",
+ "courtside-scorecard",
  "courtside-store",
  "http-body-util",
+ "serde",
  "serde_json",
  "sqlx",
  "tokio",

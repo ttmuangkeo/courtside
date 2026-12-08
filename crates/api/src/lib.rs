@@ -1,7 +1,17 @@
-//! Operational HTTP surface: liveness and a small ingest-status summary.
-//! Deliberately tiny; product-facing endpoints belong to later phases.
+//! Read-only HTTP surface: liveness, an ingest-status summary and the `/api`
+//! endpoints behind the matchup browser.
+
+mod dto;
+mod error;
+mod routes;
+mod state;
+
+pub use dto::*;
+pub use error::ApiError;
+pub use state::{AppState, Clock, DayCache, DayKey, HistoryCache};
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -12,12 +22,18 @@ use courtside_domain::nba_game_date;
 use courtside_store::Store;
 use serde_json::{Value, json};
 
-/// Build the router. The store is the only shared state.
+/// Build the router using the wall clock.
 pub fn router(store: Store) -> Router {
+    router_with_clock(store, Arc::new(Utc::now))
+}
+
+/// Build the router with an injected clock (tests pin "today").
+pub fn router_with_clock(store: Store, clock: Clock) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/status", get(status))
-        .with_state(store)
+        .nest("/api", routes::router())
+        .with_state(AppState::new(store, clock))
 }
 
 /// Liveness only: does not touch the database, so a DB outage is visible in
