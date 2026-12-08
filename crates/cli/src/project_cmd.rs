@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDate, Utc};
 use comfy_table::{Table, presets};
 use courtside_domain::{Game, GameStatus};
-use courtside_projection::{History, Projection};
+use courtside_projection::{Call, History, Note, Projection};
 use courtside_scorecard::{matchup, project_day};
 use courtside_store::Store;
 
@@ -86,7 +86,7 @@ pub async fn scorecard(
 }
 
 /// One table per game, under a header naming the matchup and the ET tip.
-/// Columns: Player, Team, Base, Proj, Δ, Conf and the top two reasons, which
+/// Columns: Player, Team, Base, Proj, Δ, Conf, Call (START/SIT) and the top two reasons, which
 /// are the two adjustments with the largest |delta_fp| (ties keep the engine's
 /// order; ones that would print as ±0.0 are skipped), one per line in the last
 /// cell. A postponed/canceled game gets a one-line notice instead of a table.
@@ -119,6 +119,7 @@ pub fn render_scorecard(games: &[(Game, Vec<Projection>)], h: &History) -> Strin
             "Proj",
             "Δ",
             "Conf",
+            "Call",
             "Top reasons",
         ]);
         for p in projections {
@@ -132,12 +133,31 @@ pub fn render_scorecard(games: &[(Game, Vec<Projection>)], h: &History) -> Strin
                 format!("{:.1}", p.projected_fp),
                 signed(p.delta, 1),
                 format!("{:?}", p.confidence),
+                call_cell(p),
                 top_reasons(p, 2).join("\n"),
             ]);
         }
         let _ = writeln!(out, "{table}");
     }
     out
+}
+
+/// `START` / `SIT`, then ` · big night` / ` · quieter night` when noted, then
+/// `+N min` on its own line when the player's minutes are bumped.
+fn call_cell(p: &Projection) -> String {
+    let mut s = match p.verdict.call {
+        Call::Start => "START".to_string(),
+        Call::Sit => "SIT".to_string(),
+    };
+    match p.verdict.note {
+        Some(Note::BigNight) => s.push_str(" · big night"),
+        Some(Note::QuieterNight) => s.push_str(" · quieter night"),
+        None => {}
+    }
+    if p.minutes.bump {
+        let _ = write!(s, "\n+{:.0} min", p.minutes.expected - p.minutes.usual);
+    }
+    s
 }
 
 /// `away @ home - 7:30 PM ET (2026-12-07)`, plus the status unless scheduled.

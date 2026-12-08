@@ -128,9 +128,9 @@ fn render_scorecard_shows_reasons() {
         confidence: Confidence::High,
         verdict: verdict(24.1, 3.1, &adjustments, &ModelParams::default().verdict),
         minutes: MinutesOutlook {
-            usual: 30.0,
-            expected: 30.0,
-            bump: false,
+            usual: 20.0,
+            expected: 29.0,
+            bump: true,
             freed_by: vec![],
         },
         adjustments,
@@ -146,6 +146,9 @@ fn render_scorecard_shows_reasons() {
     assert!(out.contains("+0.4: plays well in this arena"), "{out}");
     assert!(out.contains("team 13"), "{out}");
     assert!(out.contains("High"), "{out}");
+    assert!(out.contains("Call"), "{out}");
+    assert!(out.contains("START · big night"), "{out}");
+    assert!(out.contains("+9 min"), "{out}");
     // Header: the matchup and the ET tip (00:30Z on Dec 8 is 7:30 PM EST on Dec 7).
     assert!(out.contains("team 7 @ team 13"), "{out}");
     assert!(out.contains("7:30 PM ET"), "{out}");
