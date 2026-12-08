@@ -30,13 +30,16 @@ pub struct Fetched {
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
-    /// Transport failure that retrying is unlikely to fix (connect, decode, ...).
+    /// Transport failure that retrying is unlikely to fix (bad URL, TLS,
+    /// decode, ...). Connect failures and timeouts are not reported here: they
+    /// are retried and end as [`FetchError::RetriesExhausted`].
     #[error("http error: {0}")]
     Http(#[from] reqwest::Error),
     /// A non-retryable status, e.g. 404: the request itself is wrong.
     #[error("unexpected status {0}")]
     Status(u16),
-    /// Kept getting 5xx/timeouts. `last_status` is `None` if the last try timed out.
+    /// Kept getting 5xx, timeouts or refused connections. `last_status` is
+    /// `None` if the last try got no HTTP response at all.
     #[error("gave up after retries (last status: {last_status:?})")]
     RetriesExhausted { last_status: Option<u16> },
     /// ESPN answered 429. Not retried here: the shared [`RateLimiter`] is now
@@ -47,6 +50,15 @@ pub enum FetchError {
         retry_after: Option<Duration>,
         pause: Duration,
     },
+}
+
+impl FetchError {
+    /// True when the failure says ESPN (or the network) is down right now,
+    /// not that this request is wrong: the same request may succeed later.
+    /// A 429 is excluded; it has its own pause-and-retry path.
+    pub fn is_transient(&self) -> bool {
+        matches!(self, FetchError::RetriesExhausted { .. })
+    }
 }
 
 /// Polite ESPN HTTP client: every attempt, retries included, waits on the
@@ -93,7 +105,7 @@ impl EspnClient {
         self
     }
 
-    /// Fetch `ep`, retrying 5xx and timeouts up to 4 times with backoff
+    /// Fetch `ep`, retrying 5xx, timeouts and connect failures up to 4 times with backoff
     /// `base * 2^n` (±20 % jitter so restarts don't line up). Other 4xx fail fast.
     ///
     /// A 429 is different: it means "this client is too fast", not "this
@@ -141,7 +153,9 @@ impl EspnClient {
     async fn attempt(&self, url: Url) -> Result<Attempt, FetchError> {
         let resp = match self.http.get(url).send().await {
             Ok(resp) => resp,
-            Err(e) if e.is_timeout() => return Ok(Attempt::Transient(None)),
+            // No network (laptop just woke, DNS down, proxy restarting) looks
+            // like a connect error; it is as transient as a 503.
+            Err(e) if e.is_timeout() || e.is_connect() => return Ok(Attempt::Transient(None)),
             Err(e) => return Err(FetchError::Http(e)),
         };
         let status = resp.status();

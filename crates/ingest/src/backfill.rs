@@ -6,10 +6,12 @@
 //! safe way to rebuild the tables after ESPN drifts or the parser improves.
 
 use std::path::Path;
+use std::time::Duration;
 
 use chrono::NaiveDate;
-use courtside_espn::{Archive, Endpoint};
+use courtside_espn::{Archive, Endpoint, FetchError};
 use courtside_store::Store;
+use tokio::time::Instant;
 
 use crate::Ingestor;
 
@@ -26,6 +28,43 @@ pub struct BackfillReport {
     pub failed_summaries: u32,
 }
 
+/// How backfill rides out a period when ESPN cannot be reached at all.
+///
+/// A skipped day is a hole someone has to notice and re-run, and an outage
+/// fails every day the same way, so skipping during one turns a 10-minute
+/// network blip into hundreds of holes (that happened on the first real run,
+/// when the laptop slept). Instead the same request is retried, waiting
+/// `first_wait`, then doubling up to `max_wait`, until the outage has lasted
+/// `give_up_after`; then the run stops with an error, and re-running resumes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutagePolicy {
+    pub first_wait: Duration,
+    pub max_wait: Duration,
+    pub give_up_after: Duration,
+}
+
+impl Default for OutagePolicy {
+    /// 30 s, doubling to 5 min, for up to an hour: long enough for a router
+    /// reboot or a VM migration, short enough that a dead run gets noticed.
+    fn default() -> Self {
+        Self {
+            first_wait: Duration::from_secs(30),
+            max_wait: Duration::from_secs(5 * 60),
+            give_up_after: Duration::from_secs(60 * 60),
+        }
+    }
+}
+
+/// [`backfill_with`] using the default [`OutagePolicy`].
+pub async fn backfill(
+    ing: &Ingestor,
+    store: &Store,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> anyhow::Result<BackfillReport> {
+    backfill_with(ing, store, from, to, &OutagePolicy::default()).await
+}
+
 /// `days` counts days attempted (including failed ones), not days that succeeded.
 ///
 /// Walk `from..=to` ascending: fetch each day's scoreboard, then the box score
@@ -35,20 +74,31 @@ pub struct BackfillReport {
 /// partial box lines for in-progress games, so "has any lines" would wrongly
 /// skip a game whose final box was never captured.
 ///
-/// Per-day and per-game failures are logged and skipped; re-running the same
-/// range picks up exactly what is missing. An ESPN 429 is not a failure: the
-/// run pauses (globally, in the rate limiter) and retries the same request.
-pub async fn backfill(
+/// Failures come in two kinds, handled differently:
+/// - **This request is bad** (404, unparseable payload): logged, counted and
+///   skipped; the rest of the range is unaffected.
+/// - **ESPN is unreachable** (5xx, timeouts, no network after the client's
+///   own retries): the same request is retried per `outage`, and if the
+///   outage outlasts it the run stops with an error rather than skipping.
+///
+/// Either way, re-running the same range picks up exactly what is missing. An
+/// ESPN 429 is neither: the run pauses (globally, in the rate limiter) and
+/// retries the same request.
+pub async fn backfill_with(
     ing: &Ingestor,
     store: &Store,
     from: NaiveDate,
     to: NaiveDate,
+    outage: &OutagePolicy,
 ) -> anyhow::Result<BackfillReport> {
     anyhow::ensure!(from <= to, "--from ({from}) must not be after --to ({to})");
     let mut report = BackfillReport::default();
     for date in from.iter_days().take_while(|d| *d <= to) {
         report.days += 1;
-        if let Err(e) = ing.run_job_patiently(&Endpoint::Scoreboard { date }).await {
+        if let Err(e) = fetch_through_outages(ing, &Endpoint::Scoreboard { date }, outage).await {
+            if is_outage(&e) {
+                return Err(e);
+            }
             tracing::warn!(%date, error = %e, "scoreboard failed; skipping day");
             report.failed_days += 1;
             continue;
@@ -59,10 +109,12 @@ pub async fn backfill(
         for game in games.iter().filter(|g| g.status.is_final()) {
             if store.has_final_box(game.id).await? {
                 skipped += 1;
-            } else if let Err(e) = ing
-                .run_job_patiently(&Endpoint::Summary { game: game.id })
-                .await
+            } else if let Err(e) =
+                fetch_through_outages(ing, &Endpoint::Summary { game: game.id }, outage).await
             {
+                if is_outage(&e) {
+                    return Err(e);
+                }
                 tracing::warn!(%date, game = game.id.0, error = %e, "summary failed; continuing");
                 report.failed_summaries += 1;
             } else {
@@ -74,6 +126,51 @@ pub async fn backfill(
         tracing::info!(%date, games = games.len(), fetched, skipped, "backfill day done");
     }
     Ok(report)
+}
+
+/// Run `ep`, retrying it for as long as `policy` allows while ESPN is
+/// unreachable. Any other result, success or a request-specific failure,
+/// returns at once. An error that [`is_outage`] is the policy giving up.
+async fn fetch_through_outages(
+    ing: &Ingestor,
+    ep: &Endpoint,
+    policy: &OutagePolicy,
+) -> anyhow::Result<()> {
+    let mut outage_began: Option<Instant> = None;
+    let mut wait = policy.first_wait;
+    loop {
+        match ing.run_job_patiently(ep).await {
+            Err(e) if is_outage(&e) => {
+                let lasted = outage_began.get_or_insert_with(Instant::now).elapsed();
+                if lasted >= policy.give_up_after {
+                    return Err(e.context(format!(
+                        "ESPN unreachable for {}s; stopping. Re-run the same command to resume",
+                        lasted.as_secs()
+                    )));
+                }
+                tracing::warn!(
+                    endpoint = ep.name(),
+                    params = %ep.params(),
+                    error = %e,
+                    retry_in_s = wait.as_secs_f64(),
+                    outage_s = lasted.as_secs(),
+                    "ESPN unreachable; retrying the same request"
+                );
+                tokio::time::sleep(wait.min(policy.give_up_after - lasted)).await;
+                wait = (wait * 2).min(policy.max_wait);
+            }
+            res => return res,
+        }
+    }
+}
+
+/// Did `e` come from ESPN or the network being down, as opposed to this
+/// particular request being bad?
+fn is_outage(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<FetchError>()
+            .is_some_and(FetchError::is_transient)
+    })
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
