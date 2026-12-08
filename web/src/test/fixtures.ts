@@ -97,7 +97,15 @@ export const matchup: Matchup = {
       projected_fp: 20.0,
       delta: -1.0,
       confidence: 'medium',
-      adjustments: [],
+      adjustments: [
+        {
+          factor: 'dvp',
+          delta_fp: -1.0,
+          n: 8,
+          kept: 0.44,
+          reason: '-1.0: this opponent gives up 5% fewer FP per minute to guards',
+        },
+      ],
       verdict: { call: 'sit', note: null, driver: 'dvp' },
       minutes: { usual: 30, expected: 30, bump: false, freed_by: [] },
     },

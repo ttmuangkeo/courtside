@@ -141,7 +141,7 @@ fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Project
     let sum: f64 = adjustments.iter().map(|a| a.delta_fp).sum();
     let projected_fp = (baseline_fp + sum).max(0.0);
     let delta = projected_fp - baseline_fp;
-    let verdict = verdict(projected_fp, delta, &adjustments, &c.params.verdict);
+    let call = verdict(projected_fp, delta, &adjustments, &c.params.verdict);
     let minutes = MinutesOutlook {
         usual: c.base.minutes,
         expected: c.expected_minutes,
@@ -157,7 +157,7 @@ fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Project
         delta,
         confidence: Confidence::of(&c.base, c.expected_minutes),
         adjustments,
-        verdict,
+        verdict: call,
         minutes,
     }
 }

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
-import type { Adjustment, Factor, ProjectionRow as Projection } from '../api'
+import type { Adjustment, Factor, Note, ProjectionRow as Projection } from '../api'
 import { signed } from '../format'
 
 const FACTOR_LABEL: Record<Factor, string> = {
@@ -12,6 +12,17 @@ const FACTOR_LABEL: Record<Factor, string> = {
   head_to_head: 'Head-to-head',
   arena: 'Arena',
 }
+
+const NOTE_LABEL: Record<Note, string> = {
+  big_night: 'big night',
+  quieter_night: 'quieter night',
+}
+
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** The adjustment the engine named as the verdict's driver (first match). */
+const driverAdjustment = (row: Projection): Adjustment | undefined =>
+  row.verdict.driver ? row.adjustments.find((a) => a.factor === row.verdict.driver) : undefined
 
 /** Color by the value as displayed, so a delta that rounds to `+0.0` is never red. */
 const tone = (n: number) => (signed(n).startsWith('+') ? 'over' : 'under')
@@ -32,7 +43,7 @@ function evidence(kept: number): string | null {
 /** One sentence: where the projection lands vs. usual, and what moved it most. */
 function summary(row: Projection): string {
   const { call, note } = row.verdict
-  const lead = `${call === 'start' ? 'Start.' : 'Sit.'}${note ? ` ${note === 'big_night' ? 'Big night.' : 'Quieter night.'}` : ''} `
+  const lead = `${call === 'start' ? 'Start.' : 'Sit.'}${note ? ` ${capitalize(NOTE_LABEL[note])}.` : ''} `
   return lead + detail(row)
 }
 
@@ -44,10 +55,7 @@ function detail(row: Projection): string {
     gap < 0.5
       ? `Projected ${proj}, about the same as the usual ${base}.`
       : `Projected ${proj}, ${gap.toFixed(1)} ${row.delta > 0 ? 'above' : 'below'} the usual ${base}.`
-  const top = row.adjustments.reduce<Adjustment | null>(
-    (best, a) => (best && Math.abs(best.delta_fp) >= Math.abs(a.delta_fp) ? best : a),
-    null,
-  )
+  const top = driverAdjustment(row)
   if (!top || Math.abs(top.delta_fp) < 0.05) return head
   const thin = top.kept < 0.3 ? ', which rests on a thin sample' : ''
   return `${head} Biggest factor: ${FACTOR_LABEL[top.factor]} (${signed(top.delta_fp)})${thin}.`
@@ -56,6 +64,7 @@ function detail(row: Projection): string {
 export default function ProjectionRow({ row }: { row: Projection }) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
+  const driver = driverAdjustment(row)
 
   return (
     <li className="proj-item">
@@ -83,9 +92,15 @@ export default function ProjectionRow({ row }: { row: Projection }) {
         <span className={`verdict ${row.verdict.call}`}>{row.verdict.call === 'start' ? 'START' : 'SIT'}</span>
         {(row.verdict.note || row.verdict.driver) && (
           <span className="verdict-line">
-            {row.verdict.note && (row.verdict.note === 'big_night' ? 'big night' : 'quieter night')}
+            {row.verdict.note && NOTE_LABEL[row.verdict.note]}
             {row.verdict.note && row.verdict.driver && ' · '}
             {row.verdict.driver && FACTOR_LABEL[row.verdict.driver]}
+            {driver && (
+              <>
+                {' '}
+                <span className={tone(driver.delta_fp)}>{signed(driver.delta_fp)}</span>
+              </>
+            )}
           </span>
         )}
         {row.minutes.bump && (

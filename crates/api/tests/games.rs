@@ -239,9 +239,24 @@ async fn matchup_projections_equal_project_day(pool: PgPool) {
             "sit"
         };
         assert_eq!(g["verdict"]["call"], call);
-        let note = &g["verdict"]["note"];
-        assert!(note.is_null() || note == "big_night" || note == "quieter_night");
-        assert!(g["verdict"]["driver"].is_null() || g["verdict"]["driver"].is_string());
+        let note = w.verdict.note.map(|n| match n {
+            courtside_projection::Note::BigNight => "big_night",
+            courtside_projection::Note::QuieterNight => "quieter_night",
+        });
+        assert_eq!(g["verdict"]["note"], serde_json::json!(note));
+        let driver = w.verdict.driver.map(|f| {
+            use courtside_projection::Factor::*;
+            match f {
+                Minutes => "minutes",
+                Usage => "usage",
+                Dvp => "dvp",
+                OppStarterOut => "opp_starter_out",
+                Pace => "pace",
+                HeadToHead => "head_to_head",
+                Arena => "arena",
+            }
+        });
+        assert_eq!(g["verdict"]["driver"], serde_json::json!(driver));
         assert_close(&g["minutes"]["usual"], w.minutes.usual);
         assert_close(&g["minutes"]["expected"], w.minutes.expected);
         assert_eq!(g["minutes"]["bump"], w.minutes.bump);
@@ -252,6 +267,10 @@ async fn matchup_projections_equal_project_day(pool: PgPool) {
             assert!(f["minutes"].is_f64());
         }
     }
+    assert!(
+        got.iter()
+            .any(|g| !g["minutes"]["freed_by"].as_array().unwrap().is_empty())
+    );
     let adj = &got
         .iter()
         .find(|p| !p["adjustments"].as_array().unwrap().is_empty())

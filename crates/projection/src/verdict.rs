@@ -141,6 +141,12 @@ mod tests {
     }
 
     #[test]
+    fn quieter_boundary() {
+        let v = verdict(42.0, -2.99, &[], &P);
+        assert_eq!((v.call, v.note), (Call::Start, None));
+    }
+
+    #[test]
     fn sit_has_no_quieter_note() {
         let v = verdict(12.0, -3.0, &[], &P);
         assert_eq!((v.call, v.note), (Call::Sit, None));

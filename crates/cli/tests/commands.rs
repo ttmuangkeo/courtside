@@ -13,7 +13,7 @@ use courtside_domain::{
     ScoringSettings, StatLine, TeamId, VenueId,
 };
 use courtside_projection::{
-    Adjustment, BacktestReport, Confidence, Factor, FactorAblation, History, MinutesOutlook,
+    Adjustment, BacktestReport, Call, Confidence, Factor, FactorAblation, History, MinutesOutlook,
     ModelParams, Projection, verdict::verdict,
 };
 
@@ -399,4 +399,57 @@ fn render_scorecard_ignores_negligible_reasons() {
     assert!(out.contains("+0.3: real arena"), "{out}");
     assert!(!out.contains("tiny dvp"), "{out}");
     assert!(!out.contains("tiny pace"), "{out}");
+}
+
+fn verdict_projection(projected: f64, delta: f64) -> Projection {
+    let adjustments = vec![Adjustment {
+        factor: Factor::Arena,
+        delta_fp: delta,
+        n: 5,
+        kept: 0.5,
+        reason: format!("{delta:+.1}: arena"),
+    }];
+    Projection {
+        game: GameId(3),
+        player: PlayerId(1),
+        team: HOME,
+        baseline_fp: projected - delta,
+        projected_fp: projected,
+        delta,
+        confidence: Confidence::Medium,
+        verdict: verdict(
+            projected,
+            delta,
+            &adjustments,
+            &ModelParams::default().verdict,
+        ),
+        minutes: MinutesOutlook {
+            usual: 30.0,
+            expected: 30.0,
+            bump: false,
+            freed_by: vec![],
+        },
+        adjustments,
+    }
+}
+
+#[test]
+fn render_scorecard_sit_without_bump() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let proj = verdict_projection(20.0, 1.0);
+    assert_eq!(proj.verdict.call, Call::Sit);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    assert!(out.contains("SIT"), "{out}");
+    assert!(!out.contains(" min"), "{out}");
+}
+
+#[test]
+fn render_scorecard_quieter_night_start() {
+    let h = history();
+    let tonight = game(3, "2026-12-08T00:30:00Z", GameStatus::Scheduled);
+    let proj = verdict_projection(40.0, -3.5);
+    assert_eq!(proj.verdict.call, Call::Start);
+    let out = render_scorecard(&[(tonight, vec![proj])], &h);
+    assert!(out.contains("START · quieter night"), "{out}");
 }

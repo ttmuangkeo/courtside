@@ -256,7 +256,12 @@ fn star_out_bench_gets_bump_and_verdict() {
         assert_eq!(p.minutes.usual, usual);
     }
 
-    if poole.delta >= 3.0 {
+    assert!(
+        poole.delta >= 3.0,
+        "the bench player should get a real bump, delta {}",
+        poole.delta
+    );
+    {
         assert_eq!(poole.verdict.call, Call::Start);
         assert_eq!(poole.confidence, Confidence::Low);
     }

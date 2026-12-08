@@ -20,19 +20,19 @@ describe('Matchup', () => {
       'New York Knicks projections',
       'Boston Celtics projections',
     ])
-    const names = (el: HTMLElement) =>
+    const rowTexts = (el: HTMLElement) =>
       within(el)
         .getAllByRole('button', { name: /proj/i })
         .map((b) => text(b.closest('li')))
-    const nyk = names(sections[0])
+    const nyk = rowTexts(sections[0])
     expect(nyk).toHaveLength(1)
     expect(nyk[0]).toContain('Jalen Brunson')
-    const bos = names(sections[1])
+    const bos = rowTexts(sections[1])
     expect(bos).toHaveLength(3)
     expect(bos[0]).toContain('Jayson Tatum')
     expect(bos[1]).toContain('Derrick White')
     expect(bos[2]).toContain('Sam Hauser')
-    expect(within(sections[1]).getByRole('heading', { level: 2 }).textContent).toBe('BOS')
+    expect(within(sections[1]).getByRole('heading', { level: 2 }).textContent).toBe('BOS projections')
     const tatum = within(sections[1]).getAllByRole('button', { name: /proj/i })[0]
     expect(text(tatum)).toContain('+3.8')
     expect(tatum.classList.contains('over')).toBe(true)
@@ -49,10 +49,11 @@ describe('Matchup', () => {
     const tatum = text(row('Jayson Tatum'))
     expect(tatum).toContain('START')
     expect(tatum).toContain('big night')
-    expect(tatum).toContain('Usage')
+    expect(tatum).toContain('Usage +2.1')
     expect(tatum).toContain('+5 min · Jrue Holiday out')
     expect(text(row('Derrick White'))).toContain('SIT')
-    expect(text(row('Jalen Brunson'))).not.toContain('min ·')
+    expect(text(row('Jalen Brunson'))).toContain('Pace −2.6')
+    expect(row('Jalen Brunson').querySelector('.min-bump')).toBeNull()
   })
 
   it('summary leads with the verdict', async () => {
