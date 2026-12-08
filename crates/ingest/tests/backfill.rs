@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use chrono::NaiveDate;
 use courtside_espn::{Archive, Endpoint, EspnClient, RateLimiter};
-use courtside_ingest::{Ingestor, backfill, replay};
+use courtside_ingest::{Ingestor, OutagePolicy, backfill, backfill_with, replay};
 use courtside_store::Store;
 use sqlx::PgPool;
 use tempfile::TempDir;
@@ -159,6 +159,89 @@ async fn backfill_failed_day_is_counted_and_skipped(pool: PgPool) {
         backfill(&ing, &store, d6(), d6().pred_opt().unwrap())
             .await
             .is_err()
+    );
+}
+
+/// Waits short enough for tests: the outage logic, not the clock, is under test.
+fn quick_outages(give_up_after: Duration) -> OutagePolicy {
+    OutagePolicy {
+        first_wait: Duration::from_millis(1),
+        max_wait: Duration::from_millis(5),
+        give_up_after,
+    }
+}
+
+/// The overnight failure: the laptop slept, woke without network for a few
+/// seconds, and every scoreboard fetch failed. Each 500 here burns one client
+/// attempt; five of them exhaust the client's own retries, so only the
+/// backfill's outage wait can save the day. The day must be loaded, not skipped.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn backfill_waits_out_an_outage(pool: PgPool) {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/scoreboard"))
+        .respond_with(ResponseTemplate::new(500))
+        .up_to_n_times(7)
+        .mount(&server)
+        .await;
+    serve_espn(&server).await;
+    let root = TempDir::new().unwrap();
+    let ing = ingestor(&server, pool.clone(), root.path());
+    let store = Store::from_pool(pool);
+
+    let r = backfill_with(
+        &ing,
+        &store,
+        d6(),
+        d6(),
+        &quick_outages(Duration::from_secs(60)),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!((r.days, r.failed_days, r.summaries_fetched), (1, 0, 1));
+}
+
+/// An outage that never ends stops the run with an error instead of marching
+/// through the rest of the range skipping every day.
+#[sqlx::test(migrations = "../store/migrations")]
+async fn backfill_stops_when_espn_stays_unreachable(pool: PgPool) {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let root = TempDir::new().unwrap();
+    let ing = ingestor(&server, pool.clone(), root.path());
+    let store = Store::from_pool(pool);
+    let tomorrow = d6().succ_opt().unwrap();
+
+    let err = backfill_with(
+        &ing,
+        &store,
+        d6(),
+        tomorrow,
+        &quick_outages(Duration::from_millis(50)),
+    )
+    .await
+    .unwrap_err();
+
+    assert!(err.to_string().contains("unreachable"), "got {err:#}");
+    let scoreboard_dates: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|r| {
+            r.url
+                .query_pairs()
+                .find(|(k, _)| k == "dates")
+                .map(|(_, v)| v.into_owned())
+        })
+        .collect();
+    assert!(
+        scoreboard_dates.iter().all(|d| d == "20261206"),
+        "must not move on to the next day during an outage: {scoreboard_dates:?}"
     );
 }
 

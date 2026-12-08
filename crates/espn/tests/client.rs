@@ -237,3 +237,38 @@ fn retry_after_parsing() {
     assert_eq!(parse_retry_after("-5", now), None);
     assert_eq!(parse_retry_after("", now), None);
 }
+
+/// A refused connection (what a laptop with no network, or a restarting
+/// proxy, looks like) is transient: retried with backoff like a 5xx, then
+/// reported as `RetriesExhausted` with no status, which callers treat as
+/// "ESPN unreachable" rather than "this request is wrong".
+#[tokio::test]
+async fn fetch_retries_connection_refused() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port(); // listener dropped here: nothing listens on `port`
+    let base = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+    let client = EspnClient::new(base, Arc::new(RateLimiter::new(Duration::ZERO)))
+        .with_base_delay(Duration::from_millis(1));
+
+    let err = client.fetch(&Endpoint::Injuries).await.unwrap_err();
+
+    assert!(
+        matches!(err, FetchError::RetriesExhausted { last_status: None }),
+        "got {err:?}"
+    );
+    assert!(err.is_transient());
+}
+
+#[test]
+fn only_outages_are_transient() {
+    assert!(
+        FetchError::RetriesExhausted {
+            last_status: Some(503)
+        }
+        .is_transient()
+    );
+    assert!(!FetchError::Status(404).is_transient());
+}
