@@ -61,7 +61,8 @@ pub struct MinutesOutlook {
     pub expected: f64,
     /// Expected minutes exceed the usual by at least `VerdictParams::bump_minutes`.
     pub bump: bool,
-    /// `(OUT teammate, minutes a game freed)`.
+    /// `(OUT teammate, his usual recent minutes a game)`. With the team-minute budget only part
+    /// of that may be handed out; `expected − usual` is what this player actually gains.
     pub freed_by: Vec<(PlayerId, f64)>,
 }
 

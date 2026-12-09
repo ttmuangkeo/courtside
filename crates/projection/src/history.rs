@@ -192,8 +192,9 @@ impl History {
     /// before `as_of` that tipped no more than `max_age_days` before it, sorted by id.
     ///
     /// The age cut is what keeps last season's roster out of this season's opener: after an
-    /// offseason every one of the team's last `window` games is months old, so the rotation is
-    /// empty until the team plays again. Without it, a player who left in free agency would
+    /// offseason every one of the team's last `window` games is months old, so without
+    /// preseason games the rotation is empty until the team plays again (with them, as stored
+    /// today, it is the preseason roster). Without it, a player who left in free agency would
     /// still be projected for his old team (his last line is theirs) and a newcomer would be
     /// missing. The team's game ids and tip times are parallel and sorted, so the cut is one
     /// more binary search.
@@ -207,8 +208,8 @@ impl History {
         let Some(idx) = self.team_games.get(&t) else {
             return Vec::new();
         };
-        let since = as_of
-            .checked_sub_signed(Duration::days(max_age_days))
+        let since = Duration::try_days(max_age_days)
+            .and_then(|age| as_of.checked_sub_signed(age))
             .unwrap_or(DateTime::<Utc>::MIN_UTC);
         let games = idx.between(since, as_of);
         let recent = &games[games.len().saturating_sub(window)..];

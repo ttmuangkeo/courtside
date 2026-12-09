@@ -267,3 +267,43 @@ fn redistribution_stops_at_the_team_minute_budget() {
     assert!(plan.sources.is_empty(), "{plan:?}");
     assert!(fs.iter().all(|f| (plan.expected[f] - 23.0).abs() < 1e-9));
 }
+
+#[test]
+fn budget_scales_every_source_by_the_same_share() {
+    // Proves the scale is shared: two OUT guards who averaged 30 and 10 minutes, eight
+    // forwards at 25 (200 of 240). The gap is 40 of 40 freed, so all of it goes out; shrink the
+    // gap to 20 (a ninth forward at 20) and each source frees half of his minutes (15 + 5).
+    let build = |ninth: bool| {
+        let mut lg = League::new();
+        let a = lg.team("AAA");
+        let b = lg.team("BBB");
+        let g1 = lg.player("G1", "PG", a);
+        let g2 = lg.player("G2", "SG", a);
+        let fs: Vec<_> = (0..8)
+            .map(|i| lg.player(&format!("F{i}"), "SF", a))
+            .collect();
+        let f9 = lg.player("F9", "PF", a);
+        for gm in games(&mut lg, a, b, 5) {
+            lg.line(gm, g1, 30, 30);
+            lg.line(gm, g2, 10, 10);
+            for &f in &fs {
+                lg.line(gm, f, 25, 25);
+            }
+            if ninth {
+                lg.line(gm, f9, 20, 20);
+            }
+        }
+        (lg.build(&ScoringSettings::espn_standard()), a, g1, g2)
+    };
+    let params = ModelParams::default();
+
+    let (h, a, g1, g2) = build(false);
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[g1, g2]), &params);
+    assert!((plan.redistributed - 40.0).abs() < 1e-9, "{plan:?}");
+
+    let (h, a, g1, g2) = build(true);
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[g1, g2]), &params);
+    assert!((plan.redistributed - 20.0).abs() < 1e-9, "{plan:?}");
+    // Sources keep the usual minutes (for the reason text), not the scaled share.
+    assert_eq!(plan.sources, vec![(g1, 30.0), (g2, 10.0)]);
+}

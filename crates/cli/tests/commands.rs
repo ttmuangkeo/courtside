@@ -76,9 +76,6 @@ fn line(game: i64, player: i64, team: TeamId, pts: u16) -> BoxScoreLine {
     }
 }
 
-/// Two final games (Dec 1 and Dec 3, ET dates Nov 30 and Dec 2). Players: 1 Jalen Home (HOME),
-/// 2 Avery Away (AWAY), 3 Traded Guy (`Player.team` is OTHER, but his only line is for HOME, so
-/// as of any later tip he is on HOME), 4 Elsewhere (no lines at all).
 /// Abbreviations for the home and away teams; `OTHER` is deliberately unknown.
 fn labels() -> TeamLabels {
     TeamLabels::new([
@@ -105,6 +102,9 @@ fn team_labels_fall_back_to_id() {
     assert_eq!(l.matchup(&g), "BOS @ ATL");
 }
 
+/// Two final games (Dec 1 and Dec 3, ET dates Nov 30 and Dec 2). Players: 1 Jalen Home (HOME),
+/// 2 Avery Away (AWAY), 3 Traded Guy (`Player.team` is OTHER, but his only line is for HOME, so
+/// as of any later tip he is on HOME), 4 Elsewhere (no lines at all).
 fn history() -> History {
     let games = vec![
         game(1, "2026-12-01T00:30:00Z", GameStatus::Final),
