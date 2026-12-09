@@ -361,21 +361,24 @@ fn render_report_shows_ablation_delta() {
         rmse_model: 9.25,
         rmse_baseline: 9.75,
         bias_model: -0.25,
+        bias_baseline: 0.5,
         ablation: vec![
             FactorAblation {
                 factor: Factor::Minutes,
                 mae_without: 7.8,
+                bias_without: 0.125,
             },
             FactorAblation {
                 factor: Factor::Arena,
                 mae_without: 7.45,
+                bias_without: 0.125,
             },
         ],
     };
     let out = backtest_cmd::render_report(&report, None);
     for want in [
-        "asof", "12", "240", "7.500", "7.900", "9.250", "9.750", "-0.250", "Minutes", "7.800",
-        "+0.300", "Arena", "7.450", "-0.050",
+        "asof", "12", "240", "7.500", "7.900", "9.250", "9.750", "-0.250", "+0.500", "+0.125",
+        "Minutes", "7.800", "+0.300", "Arena", "7.450", "-0.050",
     ] {
         assert!(out.contains(want), "missing {want}: {out}");
     }

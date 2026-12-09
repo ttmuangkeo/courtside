@@ -71,6 +71,9 @@ pub struct FactorAblation {
     pub factor: Factor,
     /// Model MAE with this factor disabled (everything else unchanged).
     pub mae_without: f64,
+    /// Model bias with this factor disabled: compare with `bias_model` to see which way the
+    /// factor pushes projections.
+    pub bias_without: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,6 +90,8 @@ pub struct BacktestReport {
     pub rmse_baseline: f64,
     /// Mean (projected − actual); positive = over-projects.
     pub bias_model: f64,
+    /// Mean (baseline − actual).
+    pub bias_baseline: f64,
     /// One entry per factor, in [`Factor::ALL`] order; empty from [`backtest_model_only`].
     pub ablation: Vec<FactorAblation>,
 }
@@ -151,9 +156,11 @@ fn run(
         .map(|factor| {
             let mut p = params.clone();
             p.disabled.insert(factor);
+            let t = evaluate(h, &cases, &p);
             FactorAblation {
                 factor,
-                mae_without: evaluate(h, &cases, &p).mae_model(),
+                mae_without: t.mae_model(),
+                bias_without: t.bias_model(),
             }
         })
         .collect();
@@ -167,6 +174,7 @@ fn run(
         rmse_model: main.mean(main.sq_model).sqrt(),
         rmse_baseline: main.mean(main.sq_baseline).sqrt(),
         bias_model: main.bias_model(),
+        bias_baseline: main.mean(main.err_baseline),
         ablation,
     }
 }
@@ -188,6 +196,7 @@ struct Totals {
     sq_model: f64,
     sq_baseline: f64,
     err_model: f64,
+    err_baseline: f64,
 }
 
 impl Totals {
@@ -230,6 +239,7 @@ fn evaluate(h: &History, cases: &[Case], params: &ModelParams) -> Totals {
             t.sq_model += err * err;
             t.sq_baseline += err_base * err_base;
             t.err_model += err;
+            t.err_baseline += err_base;
         }
     }
     t

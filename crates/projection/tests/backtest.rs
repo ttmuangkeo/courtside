@@ -227,6 +227,12 @@ fn rmse_and_model_only() {
     assert!((r.rmse_model - 2.5).abs() < 1e-9, "{r:?}");
     assert!((r.rmse_baseline - 2.5).abs() < 1e-9, "{r:?}");
     assert!((r.bias_model + 0.25).abs() < 1e-9, "{r:?}");
+    assert!((r.bias_baseline + 0.25).abs() < 1e-9, "{r:?}");
+    assert!(
+        r.ablation
+            .iter()
+            .all(|a| (a.bias_without + 0.25).abs() < 1e-9)
+    );
     assert_eq!(r.ablation.len(), Factor::ALL.len());
 
     let quick = backtest_model_only(

@@ -244,7 +244,8 @@ pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> St
         ("MAE baseline", format!("{:.3}", r.mae_baseline)),
         ("RMSE model", format!("{:.3}", r.rmse_model)),
         ("RMSE baseline", format!("{:.3}", r.rmse_baseline)),
-        ("Bias (model)", signed(r.bias_model, 3)),
+        ("Bias model", signed(r.bias_model, 3)),
+        ("Bias baseline", signed(r.bias_baseline, 3)),
     ] {
         summary.add_row([k.to_string(), v]);
     }
@@ -258,7 +259,13 @@ pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> St
     let mut ablation = Table::new();
     ablation
         .load_preset(presets::UTF8_FULL_CONDENSED)
-        .set_header(["Factor", "MAE without", "Δ vs model", "Verdict"]);
+        .set_header([
+            "Factor",
+            "MAE without",
+            "Δ vs model",
+            "Bias without",
+            "Verdict",
+        ]);
     for a in &r.ablation {
         let d = a.mae_without - r.mae_model;
         // Below the printed precision the difference is noise.
@@ -273,6 +280,7 @@ pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> St
             format!("{:?}", a.factor),
             format!("{:.3}", a.mae_without),
             signed(d, 3),
+            signed(a.bias_without, 3),
             verdict.to_string(),
         ]);
     }
