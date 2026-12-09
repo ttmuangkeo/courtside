@@ -50,6 +50,15 @@ docker compose exec app courtside-cli project --date 2026-12-07
 docker compose exec app courtside-cli backtest --from 2026-12-01 --to 2026-12-06 --mode asof
 ```
 
+For tuning sweeps, `backtest --set key=value` (repeatable) overrides one `k_*`
+shrinkage constant or half-life, and `--no-ablation` runs one projection pass
+instead of eight. Results and the tuning log live in
+[docs/backtests/2026-12-phase2.md](docs/backtests/2026-12-phase2.md).
+
+The image's entrypoint is the server, so a one-off container needs
+`--entrypoint courtside-cli` (as in the replay command above). Without it,
+`docker compose run app courtside-cli ...` starts a second live poller.
+
 Operating notes for `courtside-cli`:
 
 - Run at most one `courtside-cli` at a time beside the service. Each process has

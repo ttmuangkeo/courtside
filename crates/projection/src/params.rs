@@ -69,10 +69,12 @@ pub struct ModelParams {
     pub disabled: HashSet<Factor>,
 }
 
+/// The `k_*` and half-life values were tuned on the 2024-25 regular season (hindsight OUTs)
+/// and reported once on the 2025-26 holdout; see `docs/backtests/2026-12-phase2.md`.
 impl Default for ModelParams {
     fn default() -> Self {
         Self {
-            half_life_games: 10.0,
+            half_life_games: 7.0,
             lookback_games: 40,
             min_games: 3,
             max_minutes: 40.0,
@@ -83,17 +85,17 @@ impl Default for ModelParams {
             same_group_affinity: 2.0,
             usage_min_teammate_minutes: 15.0,
             usage_window: 82,
-            k_usage: 10.0,
+            k_usage: 200.0,
             dvp_window: 15,
             dvp_half_life: 8.0,
-            k_dvp: 10.0,
+            k_dvp: 30.0,
             league_window_days: 30,
             pace_window: 20,
             pace_half_life: 10.0,
-            k_pace: 5.0,
-            k_h2h: 20.0,
-            k_arena: 20.0,
-            k_opp_starter: 50.0,
+            k_pace: 1.0,
+            k_h2h: 40.0,
+            k_arena: 100.0,
+            k_opp_starter: 200.0,
             verdict: VerdictParams::default(),
             absent_statuses: vec![InjuryStatus::Out, InjuryStatus::Doubtful],
             disabled: HashSet::new(),
