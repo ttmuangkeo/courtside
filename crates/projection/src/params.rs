@@ -39,6 +39,9 @@ pub struct ModelParams {
     pub lookback_games: usize,
     pub min_games: usize,
     pub max_minutes: f64,
+    /// Minutes in a regulation game for one team (5 × 48); OUT players free at most what the
+    /// available players' baselines leave of it (see `expected_minutes`).
+    pub team_minutes: f64,
     pub rotation_window: usize,
     /// Team games older than this many days before `as_of` don't count toward the rotation
     /// (see [`crate::History::rotation`]).
@@ -73,6 +76,7 @@ impl Default for ModelParams {
             lookback_games: 40,
             min_games: 3,
             max_minutes: 40.0,
+            team_minutes: 240.0,
             rotation_window: 10,
             rotation_max_age_days: 30,
             out_recent_window: 5,
