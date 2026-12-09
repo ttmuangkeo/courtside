@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use chrono::NaiveDate;
 use clap::{Parser, Subcommand};
 
-use crate::backtest_cmd::Mode;
+use crate::backtest_cmd::{Mode, Override, parse_override};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -66,5 +66,13 @@ pub enum Command {
         /// Also write the report as pretty JSON to this path
         #[arg(long)]
         json: Option<PathBuf>,
+        /// Override one tunable model parameter, `key=value` (repeatable):
+        /// a `k_*` shrinkage constant or a half-life. For tuning sweeps.
+        #[arg(long = "set", value_name = "KEY=VALUE", value_parser = parse_override)]
+        set: Vec<Override>,
+        /// Skip the per-factor ablation (one projection pass instead of
+        /// eight), for quick parameter sweeps
+        #[arg(long)]
+        no_ablation: bool,
     },
 }

@@ -19,6 +19,15 @@ pub struct MinutesPlan {
 /// Expected minutes for every available rotation player of `team`, after handing the minutes of
 /// absent (`outs`) rotation players to the others.
 ///
+/// # Budget
+/// The available players' baselines already describe a normal game, so OUT players can only
+/// free what those baselines leave of `team_minutes`: `gap = max(0, team_minutes − Σ baseline
+/// minutes)`. Each source's freed minutes (its recent average) are scaled by
+/// `min(1, gap / Σ freed)`. Without this, a deep-bench player sitting as usual would "free" his
+/// garbage-time minutes on top of baselines that already account for him, and every projection
+/// would drift upward (on 2024-25 that was +3 FP per player). `sources` still reports each OUT
+/// player's unscaled recent minutes (they name him in the reason).
+///
 /// # Water-filling
 /// Each OUT player with freed minutes `M > 0` is handled separately, in `PlayerId` order. The
 /// available players get weights `w_i = baseline_minutes_i * affinity` (affinity is
@@ -42,7 +51,12 @@ pub fn expected_minutes(
 ) -> MinutesPlan {
     const EPS: f64 = 1e-12;
 
-    let rotation = h.rotation(team, as_of, params.rotation_window);
+    let rotation = h.rotation(
+        team,
+        as_of,
+        params.rotation_window,
+        params.rotation_max_age_days,
+    );
     // Both lists are in PlayerId order (rotation is sorted), so every sum below is deterministic.
     let avail: Vec<(PlayerId, Baseline)> = rotation
         .iter()
@@ -58,15 +72,30 @@ pub fn expected_minutes(
         .iter()
         .map(|(_, b)| b.minutes >= params.max_minutes)
         .collect();
-    let mut sources = Vec::new();
     let mut redistributed = 0.0;
 
-    for &out in rotation.iter().filter(|p| outs.contains(p)) {
-        let freed = recent_minutes(h, team, out, recent);
-        if freed <= 0.0 {
+    // Each OUT rotation player's recent minutes, then the budget scale (see the docs).
+    let freed_by: Vec<(PlayerId, f64)> = rotation
+        .iter()
+        .filter(|p| outs.contains(p))
+        .map(|&out| (out, recent_minutes(h, team, out, recent)))
+        .filter(|&(_, m)| m > 0.0)
+        .collect();
+    let base_total: f64 = avail.iter().map(|(_, b)| b.minutes).sum();
+    let freed_total: f64 = freed_by.iter().map(|&(_, m)| m).sum();
+    let gap = (params.team_minutes - base_total).max(0.0);
+    let scale = if freed_total > 0.0 {
+        (gap / freed_total).min(1.0)
+    } else {
+        0.0
+    };
+    let sources: Vec<(PlayerId, f64)> = if scale > 0.0 { freed_by } else { Vec::new() };
+
+    for &(out, recent_min) in sources.iter() {
+        let freed = recent_min * scale;
+        if freed <= EPS {
             continue;
         }
-        sources.push((out, freed));
 
         let out_group = h.group(out);
         let weight: Vec<f64> = avail

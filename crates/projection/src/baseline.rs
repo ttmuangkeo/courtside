@@ -16,6 +16,8 @@ pub struct Baseline {
     pub minutes: f64,
     /// Played games the baseline is built from.
     pub games: u32,
+    /// Tip of the most recent of those games (confidence drops as it ages).
+    pub last_played: DateTime<Utc>,
 }
 
 impl Baseline {
@@ -45,6 +47,7 @@ pub fn baseline(
     if played.len() < params.min_games {
         return None;
     }
+    let last_played = played.first()?.tip_at;
     let w = ewma_weights(played.len(), params.half_life_games);
     let (mut w_sum, mut w_min, mut w_fp) = (0.0, 0.0, 0.0);
     for (pg, wi) in played.iter().zip(&w) {
@@ -56,5 +59,6 @@ pub fn baseline(
         rate: ratio(w_fp, w_min)?,
         minutes: ratio(w_min, w_sum)?,
         games: u32::try_from(played.len()).ok()?,
+        last_played,
     })
 }

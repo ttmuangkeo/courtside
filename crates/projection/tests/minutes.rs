@@ -14,8 +14,10 @@ fn t(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
 }
 
+/// The day after the last of up to 10 January games, so every game is inside the rotation's
+/// age cut.
 fn as_of() -> DateTime<Utc> {
-    t("2026-01-01T00:00:00Z")
+    t("2025-01-11T00:00:00Z")
 }
 
 /// `n` consecutive games between `a` (home) and `b`, one per day in January 2025.
@@ -220,4 +222,88 @@ fn cap_never_reduces_and_leftover_not_handed_out() {
     assert_eq!(plan.sources.len(), 1);
     assert_eq!(plan.sources[0].0, out);
     assert!((plan.sources[0].1 - 30.0).abs() < 1e-9);
+}
+
+#[test]
+fn redistribution_stops_at_the_team_minute_budget() {
+    // Proves the budget rule: OUT players free at most `team_minutes − Σ available baselines`.
+    // Ten forwards average 23 minutes (230 between them) and a guard who averaged 30 is OUT:
+    // only the 10 minutes missing from a 240-minute game are handed out (1 each), not his 30.
+    // With an 11th forward the available players already fill 240+, so nothing is handed out:
+    // that is a deep-bench absence, which the baselines already reflect.
+    let build = |extra_forward: bool| {
+        let mut lg = League::new();
+        let a = lg.team("AAA");
+        let b = lg.team("BBB");
+        let out = lg.player("OutG", "PG", a);
+        let n = if extra_forward { 11 } else { 10 };
+        let fs: Vec<_> = (0..n)
+            .map(|i| lg.player(&format!("F{i}"), "SF", a))
+            .collect();
+        for gm in games(&mut lg, a, b, 5) {
+            lg.line(gm, out, 30, 30);
+            for &f in &fs {
+                lg.line(gm, f, 23, 23);
+            }
+        }
+        (lg.build(&ScoringSettings::espn_standard()), a, out, fs)
+    };
+    let params = ModelParams::default();
+    assert_eq!(params.team_minutes, 240.0);
+
+    let (h, a, out, fs) = build(false);
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[out]), &params);
+    assert!((plan.redistributed - 10.0).abs() < 1e-9, "{plan:?}");
+    for f in &fs {
+        assert!((plan.expected[f] - 24.0).abs() < 1e-9, "{plan:?}");
+    }
+    // The reason still names the OUT player with his usual minutes.
+    assert_eq!(plan.sources.len(), 1);
+    assert!((plan.sources[0].1 - 30.0).abs() < 1e-9);
+
+    let (h, a, out, fs) = build(true);
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[out]), &params);
+    assert_eq!(plan.redistributed, 0.0, "{plan:?}");
+    assert!(plan.sources.is_empty(), "{plan:?}");
+    assert!(fs.iter().all(|f| (plan.expected[f] - 23.0).abs() < 1e-9));
+}
+
+#[test]
+fn budget_scales_every_source_by_the_same_share() {
+    // Proves the scale is shared: two OUT guards who averaged 30 and 10 minutes, eight
+    // forwards at 25 (200 of 240). The gap is 40 of 40 freed, so all of it goes out; shrink the
+    // gap to 20 (a ninth forward at 20) and each source frees half of his minutes (15 + 5).
+    let build = |ninth: bool| {
+        let mut lg = League::new();
+        let a = lg.team("AAA");
+        let b = lg.team("BBB");
+        let g1 = lg.player("G1", "PG", a);
+        let g2 = lg.player("G2", "SG", a);
+        let fs: Vec<_> = (0..8)
+            .map(|i| lg.player(&format!("F{i}"), "SF", a))
+            .collect();
+        let f9 = lg.player("F9", "PF", a);
+        for gm in games(&mut lg, a, b, 5) {
+            lg.line(gm, g1, 30, 30);
+            lg.line(gm, g2, 10, 10);
+            for &f in &fs {
+                lg.line(gm, f, 25, 25);
+            }
+            if ninth {
+                lg.line(gm, f9, 20, 20);
+            }
+        }
+        (lg.build(&ScoringSettings::espn_standard()), a, g1, g2)
+    };
+    let params = ModelParams::default();
+
+    let (h, a, g1, g2) = build(false);
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[g1, g2]), &params);
+    assert!((plan.redistributed - 40.0).abs() < 1e-9, "{plan:?}");
+
+    let (h, a, g1, g2) = build(true);
+    let plan = expected_minutes(&h, a, as_of(), &outs(&[g1, g2]), &params);
+    assert!((plan.redistributed - 20.0).abs() < 1e-9, "{plan:?}");
+    // Sources keep the usual minutes (for the reason text), not the scaled share.
+    assert_eq!(plan.sources, vec![(g1, 30.0), (g2, 10.0)]);
 }

@@ -186,7 +186,7 @@ async fn project_uses_injury_report_as_of_now(pool: PgPool) {
     want.retain(|&p| p != PlayerId(101) && p != PlayerId(102));
     assert_eq!(projected(&card), want);
 
-    let text = render_scorecard(&card.games, &card.history);
+    let text = render_scorecard(&card.games, &card.history, &card.teams);
     assert!(text.contains("│ Player 201 "), "{text}");
     assert!(!text.contains("│ Player 101 "), "{text}");
     // His teammates' Minutes reason names him.
@@ -215,7 +215,7 @@ async fn project_notes_a_missing_injury_report(pool: PgPool) {
     assert_eq!(projected(&card).len(), 10);
     assert_eq!(card.notes.len(), 1, "{:?}", card.notes);
     assert!(
-        card.notes[0].contains("no injury report") && card.notes[0].contains("team 2 @ team 1"),
+        card.notes[0].contains("no injury report") && card.notes[0].contains("AWY @ HOM"),
         "{}",
         card.notes[0]
     );
@@ -246,9 +246,9 @@ async fn project_skips_postponed_games(pool: PgPool) {
     assert!(card.games[1].1.is_empty(), "postponed game was projected");
     assert!(!card.games[0].1.is_empty());
 
-    let text = render_scorecard(&card.games, &card.history);
+    let text = render_scorecard(&card.games, &card.history, &card.teams);
     assert!(
-        text.contains("team 1 @ team 2: postponed - not projected"),
+        text.contains("HOM @ AWY: postponed - not projected"),
         "{text}"
     );
 }

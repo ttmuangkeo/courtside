@@ -19,11 +19,11 @@
 //! # Complexity
 //! `build` is O(L log L) for L lines (sorting dominates). `player_log`, `team_games` and
 //! `games_in` are O(log n) binary searches; `current_team` is O(log n); `rotation` is
-//! O(window * roster) on top of those.
+//! O(window * roster * log n) on top of those (`current_team` per line).
 
 use std::collections::{BTreeSet, HashMap};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use courtside_domain::{
     BoxScoreLine, Game, GameId, Player, PlayerId, PosGroup, ScoringSettings, TeamId, VenueId,
 };
@@ -189,9 +189,29 @@ impl History {
     }
 
     /// Players who currently belong to `t` and played in any of its last `window` games
-    /// before `as_of`, sorted by id.
-    pub fn rotation(&self, t: TeamId, as_of: DateTime<Utc>, window: usize) -> Vec<PlayerId> {
-        let games = self.team_games(t, as_of);
+    /// before `as_of` that tipped no more than `max_age_days` before it, sorted by id.
+    ///
+    /// The age cut is what keeps last season's roster out of this season's opener: after an
+    /// offseason every one of the team's last `window` games is months old, so without
+    /// preseason games the rotation is empty until the team plays again (with them, as stored
+    /// today, it is the preseason roster). Without it, a player who left in free agency would
+    /// still be projected for his old team (his last line is theirs) and a newcomer would be
+    /// missing. The team's game ids and tip times are parallel and sorted, so the cut is one
+    /// more binary search.
+    pub fn rotation(
+        &self,
+        t: TeamId,
+        as_of: DateTime<Utc>,
+        window: usize,
+        max_age_days: i64,
+    ) -> Vec<PlayerId> {
+        let Some(idx) = self.team_games.get(&t) else {
+            return Vec::new();
+        };
+        let since = Duration::try_days(max_age_days)
+            .and_then(|age| as_of.checked_sub_signed(age))
+            .unwrap_or(DateTime::<Utc>::MIN_UTC);
+        let games = idx.between(since, as_of);
         let recent = &games[games.len().saturating_sub(window)..];
         let mut out = BTreeSet::new();
         for &g in recent {

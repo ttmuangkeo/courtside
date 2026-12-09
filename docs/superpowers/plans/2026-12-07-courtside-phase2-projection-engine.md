@@ -335,7 +335,7 @@ docs/backtests/2026-12-phase2.md           results (Task 8)
 
 - [ ] **Step 1: Write failing tests:** `render_scorecard_shows_reasons` (snapshot-style asserts on a synthetic projection: contains player name, `+3.1`, and the first reason); `backtest_cmd_parses_args` (clap: missing `--mode` → error).
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS; fmt/clippy/sqlx check.
-- [ ] **Step 5: Real data** (after the operator backfill has finished; confirm with
+- [x] **Step 5: Real data** (after the operator backfill has finished; confirm with
   `select min(game_date), max(game_date), count(*) from games where final_box_at is not null`):
   - **Tune on 2024-25** (`--from 2024-10-22 --to 2025-04-13`, hindsight): you may adjust only the `k_*` values and half-lives
     in `ModelParams::default()`; record each tried setting and its MAE.

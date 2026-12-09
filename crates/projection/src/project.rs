@@ -18,7 +18,8 @@
 
 use std::collections::HashSet;
 
-use courtside_domain::{Game, GameId, PlayerId, TeamId};
+use chrono::{DateTime, Utc};
+use courtside_domain::{Game, GameId, PlayerId, TeamId, nba_game_date};
 use serde::Serialize;
 
 use crate::baseline::{Baseline, baseline};
@@ -39,14 +40,27 @@ pub enum Confidence {
     High,
 }
 
+/// A last played game more than this many ET game days before the tip makes confidence `Low`.
+const STALE_DAYS: i64 = 14;
+/// `High` confidence needs a played game within this many ET game days of the tip.
+const FRESH_DAYS: i64 = 7;
+
 impl Confidence {
-    /// `Low` with fewer than 8 baseline games or a minutes change over 8; `High` with at least
-    /// 20 games and a change of at most 3; otherwise `Medium`.
-    fn of(base: &Baseline, expected_minutes: f64) -> Confidence {
+    /// `Low` with fewer than 8 baseline games, a minutes change over 8, or a last played game
+    /// more than [`STALE_DAYS`] ET game days before `as_of`; `High` with at least 20 games, a change of at
+    /// most 3 and a game within [`FRESH_DAYS`]; otherwise `Medium`.
+    ///
+    /// The age terms exist because the baseline counts games, not days: twenty games from last
+    /// spring look exactly as solid as twenty from last week. A player back from a long absence
+    /// (or the first games after an offseason) has an honest baseline but uncertain minutes
+    /// and form, and the confidence should say so.
+    fn of(base: &Baseline, expected_minutes: f64, as_of: DateTime<Utc>) -> Confidence {
         let shift = (expected_minutes - base.minutes).abs();
-        if base.games < 8 || shift > 8.0 {
+        // Whole ET game days, so a 7:30 PM tip a week after a 7:00 PM game is still 7 days.
+        let days = (nba_game_date(as_of) - nba_game_date(base.last_played)).num_days();
+        if base.games < 8 || shift > 8.0 || days > STALE_DAYS {
             Confidence::Low
-        } else if base.games >= 20 && shift <= 3.0 {
+        } else if base.games >= 20 && shift <= 3.0 && days <= FRESH_DAYS {
             Confidence::High
         } else {
             Confidence::Medium
@@ -85,7 +99,12 @@ pub fn project_game(
         let plan = expected_minutes(h, team, as_of, outs, params);
         // Rotation is sorted by id and `plan.expected` holds exactly the available rotation
         // players with a baseline.
-        for p in h.rotation(team, as_of, params.rotation_window) {
+        for p in h.rotation(
+            team,
+            as_of,
+            params.rotation_window,
+            params.rotation_max_age_days,
+        ) {
             let Some(&expected) = plan.expected.get(&p) else {
                 continue;
             };
@@ -155,7 +174,7 @@ fn project_player(c: &Ctx, plan: &MinutesPlan, opp: &OppStarterModel) -> Project
         baseline_fp,
         projected_fp,
         delta,
-        confidence: Confidence::of(&c.base, c.expected_minutes),
+        confidence: Confidence::of(&c.base, c.expected_minutes, c.as_of),
         adjustments,
         verdict: call,
         minutes,
@@ -184,7 +203,7 @@ fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
                 let name =
                     c.h.player(o)
                         .map_or_else(|| format!("player {}", o.0), |pl| pl.name.clone());
-                format!("{name} ({freed:.1} min a game)")
+                format!("{name} (usually {freed:.1} min)")
             })
             .collect();
         reason.push_str(&format!(
@@ -203,15 +222,26 @@ fn minutes_adjustment(c: &Ctx, plan: &MinutesPlan) -> Option<Adjustment> {
 
 #[cfg(test)]
 mod tests {
+    use chrono::Duration;
+
     use super::*;
 
-    fn conf(games: u32, shift: f64) -> Confidence {
+    fn as_of() -> DateTime<Utc> {
+        "2025-01-31T00:00:00Z".parse().unwrap()
+    }
+
+    fn conf_aged(games: u32, shift: f64, days_ago: i64) -> Confidence {
         let base = Baseline {
             rate: 1.0,
             minutes: 20.0,
             games,
+            last_played: as_of() - Duration::days(days_ago),
         };
-        Confidence::of(&base, 20.0 + shift)
+        Confidence::of(&base, 20.0 + shift, as_of())
+    }
+
+    fn conf(games: u32, shift: f64) -> Confidence {
+        conf_aged(games, shift, 2)
     }
 
     #[test]
@@ -231,5 +261,29 @@ mod tests {
             assert_eq!(conf(8, sign * 8.01), Confidence::Low);
             assert_eq!(conf(7, sign * 3.0), Confidence::Low);
         }
+    }
+
+    #[test]
+    fn confidence_falls_with_time_since_last_game() {
+        // Proves the recency rule, in whole ET game days: High needs a played game within
+        // FRESH_DAYS (7) of the tip; one more than STALE_DAYS (14) back is Low however long the
+        // history is.
+        assert_eq!(conf_aged(40, 0.0, 7), Confidence::High);
+        assert_eq!(conf_aged(40, 0.0, 8), Confidence::Medium);
+        assert_eq!(conf_aged(40, 0.0, 14), Confidence::Medium);
+        assert_eq!(conf_aged(40, 0.0, 15), Confidence::Low);
+        assert_eq!(conf_aged(40, 0.0, 200), Confidence::Low);
+        // Staleness never raises confidence.
+        assert_eq!(conf_aged(7, 0.0, 1), Confidence::Low);
+        // Tip times within the day don't matter: 7:00 PM ET last game, 7:30 PM ET tip a week
+        // later is 7 days (7.02 by the clock) and still High.
+        let base = Baseline {
+            rate: 1.0,
+            minutes: 20.0,
+            games: 40,
+            last_played: "2025-01-24T00:00:00Z".parse().unwrap(),
+        };
+        let tip: DateTime<Utc> = "2025-01-31T00:30:00Z".parse().unwrap();
+        assert_eq!(Confidence::of(&base, 20.0, tip), Confidence::High);
     }
 }

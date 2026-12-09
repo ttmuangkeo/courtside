@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDate, Utc};
-use courtside_domain::{Game, InjuryStatus, PlayerId, ScoringSettings};
+use courtside_domain::{Game, InjuryStatus, PlayerId, ScoringSettings, Team, TeamId};
 use courtside_projection::factors::fit_opp_starter;
 use courtside_projection::{History, ModelParams, Projection, project_game};
 use courtside_store::Store;
@@ -45,6 +45,7 @@ pub async fn project_day(
     };
     let params = ModelParams::default();
     let opp = fit_opp_starter(history, first_tip, &params);
+    let labels = TeamLabels::load(store).await?;
 
     let mut reports = InjuryReports::default();
     let mut cards = Vec::with_capacity(games.len());
@@ -60,7 +61,7 @@ pub async fn project_day(
         }
         let at = now.min(game.tip_at);
         let statuses = reports.at(store, at).await?;
-        let note = missing_report_note(&game, at, statuses);
+        let note = missing_report_note(&game, at, statuses, &labels);
         let outs = outs_from_statuses(history, &game, statuses, &params);
         let projections = project_game(history, &game, &outs, &opp, &params);
         let mut outs: Vec<PlayerId> = outs.into_iter().collect();
@@ -119,12 +120,13 @@ pub fn missing_report_note(
     game: &Game,
     at: DateTime<Utc>,
     statuses: &HashMap<PlayerId, InjuryStatus>,
+    labels: &TeamLabels,
 ) -> Option<String> {
     statuses.is_empty().then(|| {
         format!(
             "note: no injury report on file as of {} for {}; nobody is treated as OUT",
             at.format("%Y-%m-%d %H:%M UTC"),
-            matchup(game),
+            labels.matchup(game),
         )
     })
 }
@@ -152,7 +154,32 @@ pub fn outs_from_statuses(
         .collect()
 }
 
-/// `team <away> @ team <home>`.
-pub fn matchup(game: &Game) -> String {
-    format!("team {} @ team {}", game.away.0, game.home.0)
+/// Team abbreviations for human-readable labels (`BOS @ ATL`). The history
+/// index carries no team names, so labels come from the `teams` table.
+#[derive(Debug, Clone, Default)]
+pub struct TeamLabels(HashMap<TeamId, String>);
+
+impl TeamLabels {
+    pub fn new(teams: impl IntoIterator<Item = Team>) -> Self {
+        Self(teams.into_iter().map(|t| (t.id, t.abbreviation)).collect())
+    }
+
+    /// Every team in the store (about 30 rows).
+    pub async fn load(store: &Store) -> Result<Self> {
+        Ok(Self::new(store.teams().await.context("load teams")?))
+    }
+
+    /// The team's abbreviation, or `team <id>` for a team the store doesn't
+    /// know (never blank, never a panic).
+    pub fn team(&self, t: TeamId) -> String {
+        self.0
+            .get(&t)
+            .cloned()
+            .unwrap_or_else(|| format!("team {}", t.0))
+    }
+
+    /// `<away> @ <home>`, e.g. `BOS @ ATL`.
+    pub fn matchup(&self, game: &Game) -> String {
+        format!("{} @ {}", self.team(game.away), self.team(game.home))
+    }
 }

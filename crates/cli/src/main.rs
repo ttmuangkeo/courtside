@@ -53,7 +53,12 @@ async fn main() -> Result<()> {
             to,
             mode,
             json,
-        } => backtest_cmd::run(&store, from, to, mode, json).await?,
+            set,
+            no_ablation,
+        } => {
+            let params = backtest_cmd::params_with(&set);
+            backtest_cmd::run(&store, from, to, mode, json, &params, !no_ablation).await?
+        }
         Command::Backfill { from, to } => {
             let ingestor = ingest_setup(&cfg, &store).await?;
             let r = backfill(&ingestor, &store, from, to).await?;

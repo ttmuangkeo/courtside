@@ -7,7 +7,8 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use courtside_domain::{Game, GameId, PlayerId, ScoringSettings, nba_game_date};
 use courtside_projection::factors::fit_opp_starter;
 use courtside_projection::{
-    BacktestReport, Factor, History, ModelParams, backtest, hindsight_outs, project_game,
+    BacktestReport, Factor, History, ModelParams, backtest, backtest_model_only, hindsight_outs,
+    project_game,
 };
 use support::League;
 
@@ -192,6 +193,67 @@ fn scratches_excluded() {
 }
 
 #[test]
+fn rmse_and_model_only() {
+    // Proves RMSE = sqrt(mean(err^2)) next to MAE and bias, by hand: everyone has a flat 30 FP
+    // baseline, and in the target game the four players who play score 34, 30, 27 and 30, so
+    // the errors are -4, 0, +3, 0: MAE 1.75, RMSE sqrt(25/4) = 2.5, bias -0.25 (the baseline
+    // makes the same errors). `backtest_model_only` scores identically and skips ablation.
+    let mut lg = League::new();
+    let a = lg.team("AAA");
+    let b = lg.team("BBB");
+    let a1 = lg.player("A1", "PG", a);
+    let a3 = lg.player("A3", "C", a);
+    let b1 = lg.player("B1", "PG", b);
+    let b2 = lg.player("B2", "SG", b);
+    for d in 0..10 {
+        let (home, away) = if d % 2 == 0 { (a, b) } else { (b, a) };
+        let g = lg.game(home, away, &tip(d));
+        for p in [a1, a3, b1, b2] {
+            lg.line(g, p, 30, 30);
+        }
+    }
+    let target = lg.game(a, b, &tip(10));
+    lg.line(target, a1, 30, 34);
+    lg.line(target, a3, 30, 30);
+    lg.line(target, b1, 30, 27);
+    lg.line(target, b2, 30, 30);
+    let h = lg.build(&ScoringSettings::espn_standard());
+    let params = ModelParams::default();
+    let day = game_date(&h, target);
+
+    let r = run(&h, day, day, &params);
+    assert_eq!(r.player_games, 4, "{r:?}");
+    assert!((r.mae_model - 1.75).abs() < 1e-9, "{r:?}");
+    assert!((r.rmse_model - 2.5).abs() < 1e-9, "{r:?}");
+    assert!((r.rmse_baseline - 2.5).abs() < 1e-9, "{r:?}");
+    assert!((r.bias_model + 0.25).abs() < 1e-9, "{r:?}");
+    assert!((r.bias_baseline + 0.25).abs() < 1e-9, "{r:?}");
+    assert!(
+        r.ablation
+            .iter()
+            .all(|a| (a.bias_without + 0.25).abs() < 1e-9)
+    );
+    assert_eq!(r.ablation.len(), Factor::ALL.len());
+
+    let quick = backtest_model_only(
+        &h,
+        day,
+        day,
+        "hindsight",
+        &|g| hindsight_outs(&h, g, &params),
+        &params,
+    );
+    assert!(quick.ablation.is_empty());
+    assert_eq!(
+        BacktestReport {
+            ablation: r.ablation.clone(),
+            ..quick
+        },
+        r
+    );
+}
+
+#[test]
 fn empty_range_is_finite() {
     // Proves: a range with no games reports zeros (not NaN), with an ablation entry per factor.
     let mut lg = League::new();
@@ -205,6 +267,7 @@ fn empty_range_is_finite() {
     let r = run(&h, date(2025, 6, 1), date(2025, 6, 30), &params);
     assert_eq!((r.games, r.player_games), (0, 0));
     assert_eq!((r.mae_model, r.mae_baseline, r.bias_model), (0.0, 0.0, 0.0));
+    assert_eq!((r.rmse_model, r.rmse_baseline), (0.0, 0.0));
     assert_eq!(r.ablation.len(), Factor::ALL.len());
     assert!(r.ablation.iter().all(|a| a.mae_without == 0.0));
 }

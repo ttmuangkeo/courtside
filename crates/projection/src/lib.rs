@@ -13,7 +13,9 @@ pub mod project;
 pub mod stats;
 pub mod verdict;
 
-pub use backtest::{BacktestReport, FactorAblation, backtest, backtest_games, hindsight_outs};
+pub use backtest::{
+    BacktestReport, FactorAblation, backtest, backtest_games, backtest_model_only, hindsight_outs,
+};
 pub use baseline::{Baseline, baseline};
 pub use factors::dvp::dvp_allowed;
 pub use factors::pace::{league_pace, team_pace};

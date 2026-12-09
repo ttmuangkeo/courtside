@@ -13,11 +13,11 @@ use chrono::{DateTime, NaiveDate, Utc};
 use comfy_table::{Table, presets};
 use courtside_domain::{Game, GameStatus};
 use courtside_projection::{Call, History, Note, Projection};
-use courtside_scorecard::{matchup, project_day};
+use courtside_scorecard::project_day;
 use courtside_store::Store;
 
 pub use courtside_scorecard::{
-    InjuryReports, load_history, missing_report_note, outs_from_statuses,
+    InjuryReports, TeamLabels, load_history, missing_report_note, outs_from_statuses,
 };
 
 use crate::signed;
@@ -42,7 +42,10 @@ pub async fn run(store: &Store, date: NaiveDate, json: bool) -> Result<()> {
         let all: Vec<&Projection> = card.games.iter().flat_map(|(_, ps)| ps).collect();
         println!("{}", serde_json::to_string_pretty(&all)?);
     } else {
-        print!("{}", render_scorecard(&card.games, &card.history));
+        print!(
+            "{}",
+            render_scorecard(&card.games, &card.history, &card.teams)
+        );
     }
     Ok(())
 }
@@ -52,6 +55,8 @@ pub async fn run(store: &Store, date: NaiveDate, json: bool) -> Result<()> {
 #[derive(Debug)]
 pub struct Scorecard {
     pub history: History,
+    /// Team abbreviations for the headers and the Team column.
+    pub teams: TeamLabels,
     /// Games in tip order, each with its projections (sorted by delta desc).
     /// Postponed/canceled games are listed with no projections.
     pub games: Vec<(Game, Vec<Projection>)>,
@@ -75,11 +80,13 @@ pub async fn scorecard(
     }
 
     let history = load_history(store).await?;
+    let teams = TeamLabels::load(store).await?;
     let cards = project_day(store, &history, games, now).await?;
     let notes = cards.iter().filter_map(|c| c.note.clone()).collect();
     let games = cards.into_iter().map(|c| (c.game, c.projections)).collect();
     Ok(Some(Scorecard {
         history,
+        teams,
         games,
         notes,
     }))
@@ -90,9 +97,12 @@ pub async fn scorecard(
 /// are the two adjustments with the largest |delta_fp| (ties keep the engine's
 /// order; ones that would print as ±0.0 are skipped), one per line in the last
 /// cell. A postponed/canceled game gets a one-line notice instead of a table.
-/// Teams are shown by id (`team 13`): the history index carries no
-/// abbreviations.
-pub fn render_scorecard(games: &[(Game, Vec<Projection>)], h: &History) -> String {
+/// Teams are shown by abbreviation (`BOS @ ATL`), from `teams`.
+pub fn render_scorecard(
+    games: &[(Game, Vec<Projection>)],
+    h: &History,
+    teams: &TeamLabels,
+) -> String {
     let mut out = String::new();
     for (i, (game, projections)) in games.iter().enumerate() {
         if i > 0 {
@@ -103,10 +113,10 @@ pub fn render_scorecard(games: &[(Game, Vec<Projection>)], h: &History) -> Strin
                 GameStatus::Postponed => "postponed",
                 _ => "canceled",
             };
-            let _ = writeln!(out, "{}: {what} - not projected", matchup(game));
+            let _ = writeln!(out, "{}: {what} - not projected", teams.matchup(game));
             continue;
         }
-        let _ = writeln!(out, "{}", game_header(game));
+        let _ = writeln!(out, "{}", game_header(game, teams));
         if projections.is_empty() {
             out.push_str("  no projections (no rotation history for either team)\n");
             continue;
@@ -128,7 +138,7 @@ pub fn render_scorecard(games: &[(Game, Vec<Projection>)], h: &History) -> Strin
                 .map_or_else(|| format!("player {}", p.player.0), |pl| pl.name.clone());
             table.add_row([
                 name,
-                format!("team {}", p.team.0),
+                teams.team(p.team),
                 format!("{:.1}", p.baseline_fp),
                 format!("{:.1}", p.projected_fp),
                 signed(p.delta, 1),
@@ -161,11 +171,11 @@ fn call_cell(p: &Projection) -> String {
 }
 
 /// `away @ home - 7:30 PM ET (2026-12-07)`, plus the status unless scheduled.
-fn game_header(game: &Game) -> String {
+fn game_header(game: &Game, teams: &TeamLabels) -> String {
     let et = game.tip_at.with_timezone(&chrono_tz::America::New_York);
     let mut s = format!(
         "{} - {} ET ({})",
-        matchup(game),
+        teams.matchup(game),
         et.format("%-I:%M %p"),
         et.format("%Y-%m-%d"),
     );

@@ -1,4 +1,5 @@
-//! `courtside-cli backtest --from <date> --to <date> --mode hindsight|asof [--json <path>]`.
+//! `courtside-cli backtest --from <date> --to <date> --mode hindsight|asof [--json <path>]
+//! [--set key=value ...] [--no-ablation]`.
 //!
 //! Loads the same history as `project`, decides each game's OUT set by `mode`
 //! and hands everything to the pure [`backtest`]. In `asof` mode the injury
@@ -18,7 +19,8 @@ use clap::ValueEnum;
 use comfy_table::{Table, presets};
 use courtside_domain::{GameId, PlayerId};
 use courtside_projection::{
-    BacktestReport, History, ModelParams, backtest, backtest_games, hindsight_outs,
+    BacktestReport, History, ModelParams, backtest, backtest_games, backtest_model_only,
+    hindsight_outs,
 };
 use courtside_store::Store;
 
@@ -43,6 +45,40 @@ impl Mode {
             Mode::Asof => "asof",
         }
     }
+}
+
+/// One `--set key=value` model-parameter override, validated at parse time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Override {
+    pub key: String,
+    pub value: f64,
+}
+
+/// clap value parser for `--set`: `key=value` where `key` is one of
+/// [`ModelParams::TUNABLE`] and `value` a positive number.
+pub fn parse_override(s: &str) -> std::result::Result<Override, String> {
+    let (key, value) = s
+        .split_once('=')
+        .ok_or_else(|| format!("{s}: expected key=value"))?;
+    let value: f64 = value
+        .trim()
+        .parse()
+        .map_err(|_| format!("{s}: value is not a number"))?;
+    let key = key.trim().to_string();
+    // Validate against a scratch copy so a bad key fails here, not mid-run.
+    ModelParams::default().set(&key, value)?;
+    Ok(Override { key, value })
+}
+
+/// The default parameters with `overrides` applied in order (already
+/// validated by [`parse_override`]).
+pub fn params_with(overrides: &[Override]) -> ModelParams {
+    let mut p = ModelParams::default();
+    for o in overrides {
+        p.set(&o.key, o.value)
+            .expect("overrides are validated at parse time");
+    }
+    p
 }
 
 /// How much of an as-of backtest had an injury report to work from.
@@ -85,8 +121,10 @@ pub async fn run(
     to: NaiveDate,
     mode: Mode,
     json: Option<PathBuf>,
+    params: &ModelParams,
+    ablate: bool,
 ) -> Result<()> {
-    let run = report(store, from, to, mode).await?;
+    let run = report_with(store, from, to, mode, params, ablate).await?;
     if let Some(warning) = run.coverage.and_then(|c| c.warning()) {
         eprintln!("{warning}");
     }
@@ -100,32 +138,48 @@ pub async fn run(
 }
 
 /// Backtest final games with ET date in `[from, to]` under `mode`'s OUT rule,
-/// with the default model parameters.
+/// with the default model parameters and the ablation.
 pub async fn report(
     store: &Store,
     from: NaiveDate,
     to: NaiveDate,
     mode: Mode,
 ) -> Result<BacktestRun> {
+    report_with(store, from, to, mode, &ModelParams::default(), true).await
+}
+
+/// [`report`] with explicit parameters; `ablate == false` skips the ablation.
+pub async fn report_with(
+    store: &Store,
+    from: NaiveDate,
+    to: NaiveDate,
+    mode: Mode,
+    params: &ModelParams,
+    ablate: bool,
+) -> Result<BacktestRun> {
     ensure!(from <= to, "--from {from} is after --to {to}");
     let h = load_history(store).await?;
-    let params = ModelParams::default();
+    let engine = if ablate {
+        backtest
+    } else {
+        backtest_model_only
+    };
 
     Ok(match mode {
         Mode::Hindsight => BacktestRun {
-            report: backtest(
+            report: engine(
                 &h,
                 from,
                 to,
                 mode.as_str(),
-                &|g| hindsight_outs(&h, g, &params),
-                &params,
+                &|g| hindsight_outs(&h, g, params),
+                params,
             ),
             coverage: None,
         },
         Mode::Asof => {
-            let (outs, coverage) = asof_outs(store, &h, from, to, &params).await?;
-            let report = backtest(
+            let (outs, coverage) = asof_outs(store, &h, from, to, params).await?;
+            let report = engine(
                 &h,
                 from,
                 to,
@@ -136,7 +190,7 @@ pub async fn report(
                         .expect("as-of outs precomputed for every backtest game")
                         .clone()
                 },
-                &params,
+                params,
             );
             BacktestRun {
                 report,
@@ -188,7 +242,10 @@ pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> St
         ("Player-games", r.player_games.to_string()),
         ("MAE model", format!("{:.3}", r.mae_model)),
         ("MAE baseline", format!("{:.3}", r.mae_baseline)),
-        ("Bias (model)", signed(r.bias_model, 3)),
+        ("RMSE model", format!("{:.3}", r.rmse_model)),
+        ("RMSE baseline", format!("{:.3}", r.rmse_baseline)),
+        ("Bias model", signed(r.bias_model, 3)),
+        ("Bias baseline", signed(r.bias_baseline, 3)),
     ] {
         summary.add_row([k.to_string(), v]);
     }
@@ -202,7 +259,13 @@ pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> St
     let mut ablation = Table::new();
     ablation
         .load_preset(presets::UTF8_FULL_CONDENSED)
-        .set_header(["Factor", "MAE without", "Δ vs model", "Verdict"]);
+        .set_header([
+            "Factor",
+            "MAE without",
+            "Δ vs model",
+            "Bias without",
+            "Verdict",
+        ]);
     for a in &r.ablation {
         let d = a.mae_without - r.mae_model;
         // Below the printed precision the difference is noise.
@@ -217,12 +280,17 @@ pub fn render_report(r: &BacktestReport, coverage: Option<InjuryCoverage>) -> St
             format!("{:?}", a.factor),
             format!("{:.3}", a.mae_without),
             signed(d, 3),
+            signed(a.bias_without, 3),
             verdict.to_string(),
         ]);
     }
 
     let mut out = String::new();
     let _ = writeln!(out, "{summary}");
+    if r.ablation.is_empty() {
+        out.push_str("Ablation skipped (--no-ablation)\n");
+        return out;
+    }
     let _ = writeln!(
         out,
         "Ablation (Δ vs model = MAE without − MAE model; + means the factor helps)"

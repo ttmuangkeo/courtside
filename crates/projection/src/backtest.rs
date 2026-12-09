@@ -5,6 +5,8 @@
 //! of its tip with [`project_game`]. Each projection whose player has a *played* line in that
 //! game is scored against his actual FP; scratches (projected but no played line) are skipped.
 //! - `mae_model` = mean |projected − actual|; `mae_baseline` = mean |baseline − actual|.
+//! - `rmse_model` / `rmse_baseline` = sqrt(mean (projected − actual)²): like MAE but a few big
+//!   misses weigh more than many small ones.
 //! - `bias_model` = mean (projected − actual): positive means the model over-projects.
 //!
 //! With no evaluated player-games every metric is `0.0` (never NaN).
@@ -21,7 +23,8 @@
 //! reusing the same OUT sets and monthly models (the fit doesn't depend on `params.disabled`),
 //! and the resulting model MAE is recorded. A factor helps when `mae_without > mae_model`. Total
 //! cost: `1 + Factor::ALL.len()` projection passes over the range, one `outs` call per game and
-//! one fit per month.
+//! one fit per month. [`backtest_model_only`] skips the ablation (one pass), for parameter
+//! sweeps.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -41,7 +44,14 @@ pub fn hindsight_outs(h: &History, game: &Game, params: &ModelParams) -> HashSet
     let lines = h.game_lines(game.id);
     [game.home, game.away]
         .into_iter()
-        .flat_map(|t| h.rotation(t, game.tip_at, params.rotation_window))
+        .flat_map(|t| {
+            h.rotation(
+                t,
+                game.tip_at,
+                params.rotation_window,
+                params.rotation_max_age_days,
+            )
+        })
         .filter(|&p| played_line(lines, p).is_none())
         .collect()
 }
@@ -61,6 +71,9 @@ pub struct FactorAblation {
     pub factor: Factor,
     /// Model MAE with this factor disabled (everything else unchanged).
     pub mae_without: f64,
+    /// Model bias with this factor disabled: compare with `bias_model` to see which way the
+    /// factor pushes projections.
+    pub bias_without: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -73,9 +86,13 @@ pub struct BacktestReport {
     pub player_games: u32,
     pub mae_model: f64,
     pub mae_baseline: f64,
+    pub rmse_model: f64,
+    pub rmse_baseline: f64,
     /// Mean (projected − actual); positive = over-projects.
     pub bias_model: f64,
-    /// One entry per factor, in [`Factor::ALL`] order.
+    /// Mean (baseline − actual).
+    pub bias_baseline: f64,
+    /// One entry per factor, in [`Factor::ALL`] order; empty from [`backtest_model_only`].
     pub ablation: Vec<FactorAblation>,
 }
 
@@ -88,6 +105,30 @@ pub fn backtest(
     mode: &str,
     outs: &dyn Fn(&Game) -> HashSet<PlayerId>,
     params: &ModelParams,
+) -> BacktestReport {
+    run(h, from, to, mode, outs, params, true)
+}
+
+/// [`backtest`] without the ablation passes: same games, same scoring, `ablation` empty.
+pub fn backtest_model_only(
+    h: &History,
+    from: NaiveDate,
+    to: NaiveDate,
+    mode: &str,
+    outs: &dyn Fn(&Game) -> HashSet<PlayerId>,
+    params: &ModelParams,
+) -> BacktestReport {
+    run(h, from, to, mode, outs, params, false)
+}
+
+fn run(
+    h: &History,
+    from: NaiveDate,
+    to: NaiveDate,
+    mode: &str,
+    outs: &dyn Fn(&Game) -> HashSet<PlayerId>,
+    params: &ModelParams,
+    ablate: bool,
 ) -> BacktestReport {
     let games = backtest_games(h, from, to);
 
@@ -108,14 +149,18 @@ pub fn backtest(
         .collect();
 
     let main = evaluate(h, &cases, params);
-    let ablation = Factor::ALL
-        .into_iter()
+    let factors: &[Factor] = if ablate { &Factor::ALL } else { &[] };
+    let ablation = factors
+        .iter()
+        .copied()
         .map(|factor| {
             let mut p = params.clone();
             p.disabled.insert(factor);
+            let t = evaluate(h, &cases, &p);
             FactorAblation {
                 factor,
-                mae_without: evaluate(h, &cases, &p).mae_model(),
+                mae_without: t.mae_model(),
+                bias_without: t.bias_model(),
             }
         })
         .collect();
@@ -126,7 +171,10 @@ pub fn backtest(
         player_games: main.n,
         mae_model: main.mae_model(),
         mae_baseline: main.mae_baseline(),
+        rmse_model: main.mean(main.sq_model).sqrt(),
+        rmse_baseline: main.mean(main.sq_baseline).sqrt(),
         bias_model: main.bias_model(),
+        bias_baseline: main.mean(main.err_baseline),
         ablation,
     }
 }
@@ -145,7 +193,10 @@ struct Totals {
     n: u32,
     abs_model: f64,
     abs_baseline: f64,
+    sq_model: f64,
+    sq_baseline: f64,
     err_model: f64,
+    err_baseline: f64,
 }
 
 impl Totals {
@@ -181,10 +232,14 @@ fn evaluate(h: &History, cases: &[Case], params: &ModelParams) -> Totals {
                 continue;
             };
             let err = p.projected_fp - actual;
+            let err_base = p.baseline_fp - actual;
             t.n += 1;
             t.abs_model += err.abs();
-            t.abs_baseline += (p.baseline_fp - actual).abs();
+            t.abs_baseline += err_base.abs();
+            t.sq_model += err * err;
+            t.sq_baseline += err_base * err_base;
             t.err_model += err;
+            t.err_baseline += err_base;
         }
     }
     t
